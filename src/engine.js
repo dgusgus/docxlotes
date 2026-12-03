@@ -1,0 +1,205 @@
+// Motor de generación por lotes.
+// Por qué así: la plantilla se detecta SOLA (busca [[variable]]), así no hay
+// celdas ni columnas escritas en el código como en el CLI anterior.
+import PizZip from "pizzip";
+import Docxtemplater from "docxtemplater";
+import ExcelJS from "exceljs";
+import { spawn } from "node:child_process";
+import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const VAR_RE = /\[\[\s*([^\[\]\s][^\[\]]*?)\s*\]\]/g;
+
+/** "Apellido Paterno" -> "apellido_paterno" (sin tildes, minúsculas) */
+export function normalizar(s) {
+  return String(s ?? "")
+    .normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .toLowerCase().trim()
+    .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+}
+
+export function tipoPlantilla(nombre) {
+  const n = nombre.toLowerCase();
+  if (n.endsWith(".docx")) return "docx";
+  if (n.endsWith(".xlsx")) return "xlsx";
+  throw new Error("La plantilla debe ser .docx o .xlsx");
+}
+
+// ---------- Detectar variables de la plantilla ----------
+
+function variablesDeTexto(texto, set) {
+  for (const m of texto.matchAll(VAR_RE)) set.add(m[1].trim());
+}
+
+function crearDocx(buffer) {
+  const zip = new PizZip(buffer);
+  return new Docxtemplater(zip, {
+    delimiters: { start: "[[", end: "]]" },
+    paragraphLoop: true,
+    linebreaks: true,
+    nullGetter: () => "",
+  });
+}
+
+export async function variablesDePlantilla(buffer, tipo) {
+  const vars = new Set();
+  if (tipo === "docx") {
+    const doc = crearDocx(buffer); // valida que la plantilla esté bien formada
+    const zip = doc.getZip();
+    const partes = Object.keys(zip.files).filter((f) =>
+      /^word\/(document|header\d*|footer\d*)\.xml$/.test(f));
+    for (const p of partes) variablesDeTexto(doc.getFullText(p), vars);
+  } else {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buffer);
+    wb.eachSheet((ws) => ws.eachRow((row) => row.eachCell((cell) => {
+      const t = textoCelda(cell);
+      if (t) variablesDeTexto(t, vars);
+    })));
+  }
+  return [...vars];
+}
+
+function textoCelda(cell) {
+  const v = cell.value;
+  if (typeof v === "string") return v;
+  if (v && typeof v === "object" && Array.isArray(v.richText))
+    return v.richText.map((r) => r.text).join("");
+  return null;
+}
+
+// ---------- Leer datos (xlsx o csv) ----------
+
+function valorPlano(v) {
+  if (v == null) return "";
+  if (v instanceof Date) {
+    const d = String(v.getUTCDate()).padStart(2, "0");
+    const m = String(v.getUTCMonth() + 1).padStart(2, "0");
+    return `${d}/${m}/${v.getUTCFullYear()}`;
+  }
+  if (typeof v === "object") {
+    if (v.richText) return v.richText.map((r) => r.text).join("");
+    if ("result" in v) return valorPlano(v.result);
+    if ("text" in v) return String(v.text);
+  }
+  return String(v);
+}
+
+export async function leerDatos(buffer, nombreArchivo, hoja) {
+  const wb = new ExcelJS.Workbook();
+  if (nombreArchivo.toLowerCase().endsWith(".csv")) {
+    const { Readable } = await import("node:stream");
+    await wb.csv.read(Readable.from(buffer));
+  } else {
+    await wb.xlsx.load(buffer);
+  }
+  const hojas = wb.worksheets.map((w) => w.name);
+  const ws = (hoja && wb.getWorksheet(hoja)) || wb.worksheets[0];
+  if (!ws) throw new Error("El archivo de datos no tiene hojas");
+
+  const cab = [];
+  ws.getRow(1).eachCell({ includeEmpty: true }, (c, i) => { cab[i - 1] = valorPlano(c.value).trim(); });
+  const columnas = cab.map((c, i) => c || `columna_${i + 1}`);
+
+  const filas = [];
+  ws.eachRow((row, n) => {
+    if (n === 1) return;
+    const obj = {};
+    let vacia = true;
+    columnas.forEach((c, i) => {
+      const v = valorPlano(row.getCell(i + 1).value).trim();
+      if (v) vacia = false;
+      obj[c] = v;
+    });
+    if (!vacia) filas.push(obj);
+  });
+  return { hojas, hoja: ws.name, columnas, filas };
+}
+
+/** Sugiere qué columna corresponde a cada variable comparando nombres normalizados */
+export function autoMapear(variables, columnas) {
+  const porNorm = new Map(columnas.map((c) => [normalizar(c), c]));
+  const mapa = {};
+  for (const v of variables) mapa[v] = porNorm.get(normalizar(v)) ?? "";
+  return mapa;
+}
+
+// ---------- Generar un documento ----------
+
+/** valores: { variable: texto } ya resueltos con el mapeo */
+export async function generarUno(plantilla, tipo, valores) {
+  if (tipo === "docx") {
+    const doc = crearDocx(plantilla);
+    doc.render(valores);
+    return doc.getZip().generate({ type: "nodebuffer", compression: "DEFLATE" });
+  }
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(plantilla);
+  const reemplazar = (t) => t.replace(VAR_RE, (_, k) => valores[k.trim()] ?? "");
+  wb.eachSheet((ws) => ws.eachRow((row) => row.eachCell((cell) => {
+    const t = textoCelda(cell);
+    if (!t) return;
+    const r = reemplazar(t);
+    if (r !== t) cell.value = r;
+  })));
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+// ---------- PDF (opcional, necesita LibreOffice) ----------
+
+export async function libreOfficeDisponible() {
+  return new Promise((res) => {
+    const p = spawn("soffice", ["--version"]);
+    p.on("error", () => res(false));
+    p.on("close", (c) => res(c === 0));
+  });
+}
+
+/** Convierte varios archivos de una sola vez (abrir LibreOffice cuesta; así se paga 1 vez) */
+export async function convertirAPdf(archivos /* [{nombre, buffer}] */) {
+  const dir = await mkdtemp(join(tmpdir(), "lo-"));
+  try {
+    const entradas = [];
+    for (const [i, a] of archivos.entries()) {
+      const ext = a.nombre.slice(a.nombre.lastIndexOf("."));
+      const f = join(dir, `f${i}${ext}`);
+      await writeFile(f, a.buffer);
+      entradas.push(f);
+    }
+    await new Promise((resolve, reject) => {
+      const p = spawn("soffice", [
+        "--headless", "--convert-to", "pdf", "--outdir", dir,
+        `-env:UserInstallation=file://${dir}/profile`, ...entradas,
+      ]);
+      p.on("error", reject);
+      p.on("close", (c) => (c === 0 ? resolve() : reject(new Error("LibreOffice falló"))));
+    });
+    const salida = [];
+    for (const [i, a] of archivos.entries()) {
+      salida.push({ nombre: a.nombre.replace(/\.[^.]+$/, ".pdf"), buffer: await readFile(join(dir, `f${i}.pdf`)) });
+    }
+    return salida;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+// ---------- Nombre de archivo ----------
+
+export function limpiarNombre(s) {
+  return String(s).normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/[^\w\- .]+/g, "").trim().replace(/\s+/g, "_").slice(0, 100) || "documento";
+}
+
+/** patron: "{nombre}_{documento}" usando columnas de los datos */
+export function nombreArchivo(patron, fila, indice, usados) {
+  let base = limpiarNombre(
+    patron.replace(/\{([^}]+)\}/g, (_, c) => fila[c] ?? "")
+  );
+  if (!patron.trim() || base === "documento") base = `documento_${indice + 1}`;
+  let nombre = base, n = 2;
+  while (usados.has(nombre)) nombre = `${base}_${n++}`; // evita pisar archivos repetidos
+  usados.add(nombre);
+  return nombre;
+}

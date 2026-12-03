@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documentos por Lotes</title>
+<script src="/vendor/vue.js"></script>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --tx:#1c2430; --mut:#667085; --pri:#2457d6; --ok:#12805c; --err:#b42318; --bd:#d9dee7; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12161d; --card:#1b212b; --tx:#e7ebf2; --mut:#9aa6b8; --pri:#6b95ff; --ok:#3ecf9a; --err:#ff8a7a; --bd:#2c3542; }
+  }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--tx); font:16px/1.5 system-ui,sans-serif }
+  main { max-width:860px; margin:0 auto; padding:24px 16px 64px }
+  h1 { font-size:1.5rem; margin:0 0 4px } .sub { color:var(--mut); margin:0 0 24px }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:12px; padding:20px; margin-bottom:16px }
+  .card h2 { font-size:1.05rem; margin:0 0 4px } .hint { color:var(--mut); font-size:.9rem; margin:0 0 14px }
+  .step { display:inline-grid; place-items:center; width:24px; height:24px; border-radius:50%; background:var(--pri); color:#fff; font-size:.8rem; margin-right:8px }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:12px } @media (max-width:640px){ .row{grid-template-columns:1fr} }
+  label.file { display:block; border:2px dashed var(--bd); border-radius:10px; padding:16px; cursor:pointer; text-align:center }
+  label.file:hover { border-color:var(--pri) } label.file b { display:block } label.file span { color:var(--mut); font-size:.85rem }
+  label.file.ok { border-style:solid; border-color:var(--ok) }
+  input[type=file] { display:none }
+  button { font:inherit; border:0; border-radius:8px; padding:10px 18px; background:var(--pri); color:#fff; cursor:pointer }
+  button:disabled { opacity:.5; cursor:not-allowed }
+  select,input[type=text] { font:inherit; width:100%; padding:8px; border:1px solid var(--bd); border-radius:8px; background:var(--card); color:var(--tx) }
+  table { width:100%; border-collapse:collapse } td,th { padding:6px 8px; border-bottom:1px solid var(--bd); text-align:left; vertical-align:middle }
+  code { background:var(--bg); padding:2px 6px; border-radius:5px }
+  .err { color:var(--err); margin-top:10px } .ok { color:var(--ok) } .warn { color:var(--err); font-size:.85rem }
+  .prev { overflow-x:auto; font-size:.88rem } .prev td,.prev th { white-space:nowrap }
+  .radios label { margin-right:16px; display:inline-block }
+</style>
+</head>
+<body>
+<main id="app">
+  <h1>Documentos por Lotes</h1>
+  <p class="sub">Sube tu plantilla con variables <code>[[nombre]]</code> y tu hoja de datos. Se genera un documento por cada fila.</p>
+
+  <section class="card">
+    <h2><span class="step">1</span>Sube tus archivos</h2>
+    <p class="hint">Plantilla: Word (.docx) o Excel (.xlsx) con marcas como <code>[[nombre]]</code>. Datos: Excel o CSV con los nombres de columna en la primera fila.</p>
+    <div class="row">
+      <label class="file" :class="{ok: plantilla}"><input type="file" accept=".docx,.xlsx" @change="plantilla=$event.target.files[0]; analizado=null">
+        <b>{{ plantilla ? plantilla.name : 'Plantilla (.docx / .xlsx)' }}</b><span>Clic para elegir</span></label>
+      <label class="file" :class="{ok: datos}"><input type="file" accept=".xlsx,.csv" @change="datos=$event.target.files[0]; analizado=null">
+        <b>{{ datos ? datos.name : 'Datos (.xlsx / .csv)' }}</b><span>Clic para elegir</span></label>
+    </div>
+    <p><button :disabled="!plantilla || !datos || cargando" @click="analizar">{{ cargando && !analizado ? 'Leyendo…' : 'Leer archivos' }}</button></p>
+    <div v-if="error" class="err">{{ error }}</div>
+  </section>
+
+  <template v-if="analizado">
+    <section class="card">
+      <h2><span class="step">2</span>Conecta cada variable con una columna</h2>
+      <p class="hint">Se emparejaron solas las que se llaman igual. Revisa las demás. Total de filas: <b>{{ analizado.total }}</b>.</p>
+      <table>
+        <tr><th>Variable en la plantilla</th><th>Columna de tus datos</th><th>Ejemplo (fila 1)</th></tr>
+        <tr v-for="v in analizado.variables" :key="v">
+          <td><code>[[{{ v }}]]</code></td>
+          <td><select v-model="mapa[v]">
+            <option value="">— vacío —</option>
+            <option v-for="c in analizado.columnas" :key="c" :value="c">{{ c }}</option>
+          </select></td>
+          <td>{{ mapa[v] ? analizado.muestra[0][mapa[v]] : '' }}
+            <div v-if="!mapa[v]" class="warn">Sin columna: quedará vacío</div></td>
+        </tr>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2><span class="step">3</span>Nombre y formato de salida</h2>
+      <p class="hint">Usa columnas entre llaves para nombrar cada archivo. Ejemplo: <code>{{ ejemploPatron }}</code>. Si dos filas dan el mismo nombre, se agrega un número.</p>
+      <input type="text" v-model="patron" placeholder="{nombre}_{documento}">
+      <p class="radios">
+        <label><input type="radio" value="original" v-model="formato"> {{ analizado.tipo.toUpperCase() }}</label>
+        <label><input type="radio" value="pdf" v-model="formato" :disabled="!pdf"> PDF</label>
+        <label><input type="radio" value="ambos" v-model="formato" :disabled="!pdf"> Ambos</label>
+        <span v-if="!pdf" class="warn">(PDF no disponible: el servidor no tiene LibreOffice)</span>
+      </p>
+      <button :disabled="cargando" @click="generar">{{ cargando ? 'Generando…' : 'Generar ' + analizado.total + ' documentos (ZIP)' }}</button>
+      <div v-if="listo" class="ok" style="margin-top:10px">✓ Listo, se descargó documentos.zip</div>
+    </section>
+  </template>
+</main>
+
+<script>
+const { createApp } = Vue;
+createApp({
+  data: () => ({ plantilla:null, datos:null, analizado:null, mapa:{}, patron:'', formato:'original',
+                 cargando:false, error:'', listo:false, pdf:false }),
+  computed: {
+    ejemploPatron() { const c = this.analizado?.columnas || []; return c.slice(0,2).map(x => '{'+x+'}').join('_') || '{nombre}'; }
+  },
+  async mounted() { try { this.pdf = (await (await fetch('/api/estado')).json()).pdf; } catch {} },
+  methods: {
+    async analizar() {
+      this.cargando = true; this.error = ''; this.listo = false; this.analizado = null;
+      const fd = new FormData(); fd.append('plantilla', this.plantilla); fd.append('datos', this.datos);
+      try {
+        const r = await fetch('/api/analizar', { method:'POST', body: fd });
+        const j = await r.json(); if (!r.ok) throw new Error(j.error);
+        this.analizado = j; this.mapa = { ...j.mapa };
+        this.patron = (j.columnas[0] ? '{'+j.columnas[0]+'}' : '');
+      } catch (e) { this.error = e.message; }
+      this.cargando = false;
+    },
+    async generar() {
+      this.cargando = true; this.error = ''; this.listo = false;
+      try {
+        const r = await fetch('/api/generar', { method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({ id:this.analizado.id, mapa:this.mapa, patron:this.patron, formato:this.formato }) });
+        if (!r.ok) throw new Error((await r.json()).error);
+        const url = URL.createObjectURL(await r.blob());
+        const a = document.createElement('a'); a.href = url; a.download = 'documentos.zip'; a.click();
+        URL.revokeObjectURL(url); this.listo = true;
+      } catch (e) { this.error = e.message; }
+      this.cargando = false;
+    }
+  }
+}).mount('#app');
+</script>
+</body>
+</html>
