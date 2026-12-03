@@ -3,13 +3,59 @@
 Subes una plantilla (.docx o .xlsx) con variables `[[nombre]]` y una hoja de datos (.xlsx o .csv).
 Se genera un documento por fila, en un ZIP (Word/Excel, PDF o ambos).
 
+## Estructura
+    server.js, src/      API (Express): lee plantilla y datos, genera el ZIP
+    web/                 Frontend (Vue 3 + Vite)
+      src/App.vue          pantalla principal
+      src/components/      PasoArchivos, PasoMapeo, PasoSalida (un componente por paso)
+      src/useLote.js       estado compartido y acciones
+      src/api.js           llamadas al servidor
+    test/                pruebas (con archivos de ejemplo en test/fixtures)
+
 ## Usar
-    npm install
-    npm start        # http://localhost:3000
-    npm test         # prueba de humo con archivos de ejemplo (test/fixtures)
+    pnpm install
+
+    pnpm dev         # desarrollo: abre http://localhost:5173 (Vite + API con recarga automática)
+
+    pnpm build       # producción: compila el frontend en web/dist
+    pnpm start       # producción: http://localhost:3000 (Express sirve API y frontend)
+
+    pnpm test        # pruebas del backend (Word, Excel, PDF, Google Sheets, listas, QR)
 
 ## Notas
-- PDF necesita LibreOffice instalado en el servidor (`soffice` en el PATH). Sin él, el resto funciona.
+- PDF (y por tanto el QR) necesita LibreOffice instalado en el equipo donde corre el servidor. Sin él, Word y Excel funcionan igual y la pantalla avisa «PDF no disponible».
+  - Windows/Mac: se busca solo en la carpeta de instalación habitual (`C:\Program Files\LibreOffice`). Si lo instalaste en otro lado: `SOFFICE_PATH="D:\ruta\soffice.exe"` antes de arrancar.
+  - Después de instalarlo, reinicia el servidor (`pnpm dev` o `pnpm start`) y recarga la página.
 - Las variables no distinguen mayúsculas ni tildes al emparejarse con columnas ("Fecha Inicio" = [[fecha_inicio]]).
 - Límite: 2000 filas por lote y 25 MB por archivo. Los archivos subidos viven 1 hora en memoria.
 - Excel: se reemplazan variables en cualquier celda de texto; las imágenes/dibujos de la plantilla pueden perderse (limitación de exceljs).
+
+## Google Sheets como fuente de datos
+En el paso 1 elige «Google Sheets (enlace)» y pega el enlace de la hoja (si quieres otra pestaña, copia el enlace estando en ella: trae `#gid=…`).
+
+- **Hoja pública** («Cualquier persona con el enlace», lector): no necesita configurar nada.
+- **Hoja privada**: crea una cuenta de servicio en Google Cloud (API de Google Sheets habilitada), descarga su JSON y arranca así:
+
+      GOOGLE_SERVICE_ACCOUNT_JSON=/ruta/segura/cuenta.json pnpm start
+
+  Luego comparte la hoja (lector) con el `client_email` de ese JSON. La pantalla muestra ese correo.
+- Nunca pongas el JSON dentro del proyecto ni lo subas a git.
+- Seguridad: el servidor solo acepta enlaces `https://docs.google.com/spreadsheets/d/…` y arma él mismo la URL hacia Google.
+
+## Listas dentro de un documento (bucles) — solo Word
+Para un boletín con varias materias, tus datos tienen **una fila por materia** (Alumno, Materia, Nota…) y la plantilla repite una parte por cada fila.
+
+- **Tabla:** en la fila de la tabla que quieres repetir, escribe `[[#materias]]` al inicio de la primera celda y `[[/materias]]` al final de la última celda. Las variables de esa fila (`[[materia]]`, `[[nota]]`) se repiten por cada materia.
+- **Párrafos:** pon `[[#materias]]` en un párrafo antes y `[[/materias]]` en otro después.
+- El nombre de la lista (`materias`) puede ser cualquiera.
+- En el paso 3 elige «Agrupar por» la columna que junta las filas (p. ej. Alumno): 1 grupo = 1 documento. Los datos sueltos (`[[alumno]]`, `[[curso]]`) salen de la primera fila del grupo.
+- Si hay filas sin valor en la columna de agrupación, se avisa en vez de omitirlas en silencio.
+
+## QR en los PDF
+En el paso 3, con salida PDF o Ambos, marca «Incrustar un código QR en cada PDF». El QR solo va en los PDF (los Word/Excel originales no lo llevan).
+
+- **Datos del documento:** líneas `COLUMNA: valor` con las columnas conectadas en el paso 2. En documentos con listas se omiten las columnas que cambian por fila (materia, nota…). Sale sin tildes para que cualquier lector lo muestre igual.
+- **Texto o enlace:** tú escribes el contenido con columnas entre llaves, por ejemplo `https://colegio.edu.bo/verificar/{Documento}`. En enlaces los valores se codifican solos (espacios, tildes, ñ).
+- Posición (4 esquinas), tamaño (1 a 10 cm, por defecto 3) y página (primera o última).
+- «Ver vista previa» genera solo el primer documento para revisar posición y tamaño antes del lote completo. Si el QR tapa algo, cambia la esquina.
+- Límite: unos 1200 caracteres por QR; si te pasas, el sistema avisa.

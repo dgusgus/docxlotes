@@ -8,6 +8,8 @@ import { spawn } from "node:child_process";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 
 const VAR_RE = /\[\[\s*([^\[\]\s][^\[\]]*?)\s*\]\]/g;
 
@@ -28,8 +30,19 @@ export function tipoPlantilla(nombre) {
 
 // ---------- Detectar variables de la plantilla ----------
 
-function variablesDeTexto(texto, set) {
-  for (const m of texto.matchAll(VAR_RE)) set.add(m[1].trim());
+// [[#filas]] abre un bucle, [[/filas]] lo cierra: no son variables, son listas.
+// `dentro` = variables que aparecen entre [[#lista]] y [[/lista]]; `fuera` = las que aparecen sueltas.
+function variablesDeTexto(texto, set, bucles, dentro, fuera) {
+  let profundidad = 0;
+  for (const m of texto.matchAll(VAR_RE)) {
+    const t = m[1].trim();
+    if (t.startsWith("#")) { bucles.add(t.slice(1).trim()); profundidad++; }
+    else if (t.startsWith("/")) profundidad = Math.max(0, profundidad - 1);
+    else if (!t.startsWith("^")) {
+      set.add(t);
+      (profundidad > 0 ? dentro : fuera).add(t);
+    }
+  }
 }
 
 function crearDocx(buffer) {
@@ -44,21 +57,25 @@ function crearDocx(buffer) {
 
 export async function variablesDePlantilla(buffer, tipo) {
   const vars = new Set();
+  const bucles = new Set();
+  const dentro = new Set();
+  const fuera = new Set();
   if (tipo === "docx") {
     const doc = crearDocx(buffer); // valida que la plantilla esté bien formada
     const zip = doc.getZip();
     const partes = Object.keys(zip.files).filter((f) =>
       /^word\/(document|header\d*|footer\d*)\.xml$/.test(f));
-    for (const p of partes) variablesDeTexto(doc.getFullText(p), vars);
+    for (const p of partes) variablesDeTexto(doc.getFullText(p), vars, bucles, dentro, fuera);
   } else {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buffer);
     wb.eachSheet((ws) => ws.eachRow((row) => row.eachCell((cell) => {
       const t = textoCelda(cell);
-      if (t) variablesDeTexto(t, vars);
+      if (t) variablesDeTexto(t, vars, bucles, dentro, fuera);
     })));
   }
-  return [...vars];
+  // Solo cuentan como «de lista» las que nunca aparecen fuera de una lista
+  return { variables: [...vars], bucles: [...bucles], enBucle: [...dentro].filter((v) => !fuera.has(v)) };
 }
 
 function textoCelda(cell) {
@@ -117,6 +134,24 @@ export async function leerDatos(buffer, nombreArchivo, hoja) {
   return { hojas, hoja: ws.name, columnas, filas };
 }
 
+/** Misma salida que leerDatos, pero desde una matriz de textos (fila 1 = encabezados) */
+export function datosDesdeMatriz(matriz) {
+  const cab = (matriz[0] ?? []).map((c) => String(c ?? "").trim());
+  const columnas = cab.map((c, i) => c || `columna_${i + 1}`);
+  const filas = [];
+  for (const r of matriz.slice(1)) {
+    const obj = {};
+    let vacia = true;
+    columnas.forEach((c, i) => {
+      const v = String(r[i] ?? "").trim();
+      if (v) vacia = false;
+      obj[c] = v;
+    });
+    if (!vacia) filas.push(obj);
+  }
+  return { hojas: [], hoja: "", columnas, filas };
+}
+
 /** Sugiere qué columna corresponde a cada variable comparando nombres normalizados */
 export function autoMapear(variables, columnas) {
   const porNorm = new Map(columnas.map((c) => [normalizar(c), c]));
@@ -148,12 +183,35 @@ export async function generarUno(plantilla, tipo, valores) {
 
 // ---------- PDF (opcional, necesita LibreOffice) ----------
 
-export async function libreOfficeDisponible() {
-  return new Promise((res) => {
-    const p = spawn("soffice", ["--version"]);
+// En Windows el instalador de LibreOffice NO lo agrega al PATH, así que buscamos en las rutas
+// habituales. También se puede indicar a mano con la variable SOFFICE_PATH.
+function candidatosSoffice() {
+  const lista = [];
+  if (process.env.SOFFICE_PATH) lista.push(process.env.SOFFICE_PATH);
+  if (process.platform === "win32") {
+    for (const base of [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], "C:\\Program Files", "C:\\Program Files (x86)"])
+      if (base) lista.push(join(base, "LibreOffice", "program", "soffice.exe"));
+  } else if (process.platform === "darwin") {
+    lista.push("/Applications/LibreOffice.app/Contents/MacOS/soffice");
+  }
+  return [...new Set(lista)];
+}
+
+let sofficeCache; // undefined = aún no se buscó; null = no hay
+export async function rutaSoffice() {
+  if (sofficeCache !== undefined) return sofficeCache;
+  for (const c of candidatosSoffice()) if (existsSync(c)) return (sofficeCache = c);
+  // Último recurso: que esté en el PATH (Linux/Mac, o Windows si lo agregaron a mano)
+  const enPath = await new Promise((res) => {
+    const p = spawn("soffice", ["--version"], { stdio: "ignore" });
     p.on("error", () => res(false));
     p.on("close", (c) => res(c === 0));
   });
+  return (sofficeCache = enPath ? "soffice" : null);
+}
+
+export async function libreOfficeDisponible() {
+  return (await rutaSoffice()) !== null;
 }
 
 /** Convierte varios archivos de una sola vez (abrir LibreOffice cuesta; así se paga 1 vez) */
@@ -167,10 +225,13 @@ export async function convertirAPdf(archivos /* [{nombre, buffer}] */) {
       await writeFile(f, a.buffer);
       entradas.push(f);
     }
+    const soffice = await rutaSoffice();
+    if (!soffice) throw new Error("LibreOffice no está instalado");
     await new Promise((resolve, reject) => {
-      const p = spawn("soffice", [
+      // pathToFileURL arma una URL válida también con rutas de Windows (C:\\Users\\…)
+      const p = spawn(soffice, [
         "--headless", "--convert-to", "pdf", "--outdir", dir,
-        `-env:UserInstallation=file://${dir}/profile`, ...entradas,
+        `-env:UserInstallation=${pathToFileURL(join(dir, "profile")).href}`, ...entradas,
       ]);
       p.on("error", reject);
       p.on("close", (c) => (c === 0 ? resolve() : reject(new Error("LibreOffice falló"))));
@@ -202,4 +263,32 @@ export function nombreArchivo(patron, fila, indice, usados) {
   while (usados.has(nombre)) nombre = `${base}_${n++}`; // evita pisar archivos repetidos
   usados.add(nombre);
   return nombre;
+}
+
+// ---------- Agrupar filas (para bucles) ----------
+
+/** Junta las filas que tienen el mismo valor en `columna`: 1 grupo = 1 documento. Mantiene el orden. */
+export function agruparFilas(filas, columna) {
+  const grupos = new Map();
+  let vacias = 0;
+  for (const f of filas) {
+    const k = String(f[columna] ?? "").trim();
+    if (!k) { vacias++; continue; }
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(f);
+  }
+  return { grupos: [...grupos.values()], vacias };
+}
+
+/** { variable: valor } de una fila, según el mapeo variable -> columna */
+export function valoresDeFila(fila, mapa) {
+  const v = {};
+  for (const [variable, columna] of Object.entries(mapa)) v[variable] = columna ? fila[columna] ?? "" : "";
+  return v;
+}
+
+export function contarUnicos(filas, columnas) {
+  const r = {};
+  for (const c of columnas) r[c] = new Set(filas.map((f) => f[c]).filter(Boolean)).size;
+  return r;
 }

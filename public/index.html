@@ -38,22 +38,30 @@
   <p class="sub">Sube tu plantilla con variables <code>[[nombre]]</code> y tu hoja de datos. Se genera un documento por cada fila.</p>
 
   <section class="card">
-    <h2><span class="step">1</span>Sube tus archivos</h2>
-    <p class="hint">Plantilla: Word (.docx) o Excel (.xlsx) con marcas como <code>[[nombre]]</code>. Datos: Excel o CSV con los nombres de columna en la primera fila.</p>
+    <h2><span class="step">1</span>Plantilla y datos</h2>
+    <p class="hint">Plantilla: Word (.docx) o Excel (.xlsx) con marcas como <code>[[nombre]]</code>. Datos: Excel, CSV o Google Sheets, con los nombres de columna en la primera fila.</p>
+    <p class="radios">
+      <label><input type="radio" value="archivo" v-model="fuente" @change="analizado=null"> Subir archivo de datos</label>
+      <label><input type="radio" value="sheets" v-model="fuente" @change="analizado=null"> Google Sheets (enlace)</label>
+    </p>
     <div class="row">
       <label class="file" :class="{ok: plantilla}"><input type="file" accept=".docx,.xlsx" @change="plantilla=$event.target.files[0]; analizado=null">
         <b>{{ plantilla ? plantilla.name : 'Plantilla (.docx / .xlsx)' }}</b><span>Clic para elegir</span></label>
-      <label class="file" :class="{ok: datos}"><input type="file" accept=".xlsx,.csv" @change="datos=$event.target.files[0]; analizado=null">
+      <label v-if="fuente==='archivo'" class="file" :class="{ok: datos}"><input type="file" accept=".xlsx,.csv" @change="datos=$event.target.files[0]; analizado=null">
         <b>{{ datos ? datos.name : 'Datos (.xlsx / .csv)' }}</b><span>Clic para elegir</span></label>
+      <div v-else>
+        <input type="text" v-model.trim="sheetUrl" placeholder="https://docs.google.com/spreadsheets/d/…" @input="analizado=null">
+        <p class="hint" style="margin-top:8px">Comparte la hoja como «Cualquier persona con el enlace» (lector)<span v-if="cuentaServicio">, o con <code>{{ cuentaServicio }}</code> si es privada</span>. Para elegir otra pestaña, copia el enlace estando en ella.</p>
+      </div>
     </div>
-    <p><button :disabled="!plantilla || !datos || cargando" @click="analizar">{{ cargando && !analizado ? 'Leyendo…' : 'Leer archivos' }}</button></p>
+    <p><button :disabled="!plantilla || !tieneDatos || cargando" @click="analizar">{{ cargando && !analizado ? 'Leyendo…' : 'Leer datos' }}</button></p>
     <div v-if="error" class="err">{{ error }}</div>
   </section>
 
   <template v-if="analizado">
     <section class="card">
       <h2><span class="step">2</span>Conecta cada variable con una columna</h2>
-      <p class="hint">Se emparejaron solas las que se llaman igual. Revisa las demás. Total de filas: <b>{{ analizado.total }}</b>.</p>
+      <p class="hint">Se emparejaron solas las que se llaman igual. Revisa las demás. Filas en tus datos: <b>{{ analizado.total }}</b>.</p>
       <table>
         <tr><th>Variable en la plantilla</th><th>Columna de tus datos</th><th>Ejemplo (fila 1)</th></tr>
         <tr v-for="v in analizado.variables" :key="v">
@@ -69,7 +77,16 @@
     </section>
 
     <section class="card">
-      <h2><span class="step">3</span>Nombre y formato de salida</h2>
+      <h2><span class="step">3</span>Agrupación, nombre y formato</h2>
+      <div v-if="analizado.bucles.length" class="hint">Tu plantilla tiene listas: <code v-for="b in analizado.bucles" :key="b" style="margin-right:6px">[[#{{ b }}]]</code>
+        Cada fila de la lista sale de una fila de tus datos.</div>
+      <p class="hint" style="margin-bottom:6px">¿Varias filas de tus datos van en un mismo documento (por ejemplo, las materias de un alumno)? Elige la columna que las junta.</p>
+      <select v-model="agruparPor" :disabled="analizado.tipo === 'xlsx'" style="margin-bottom:14px">
+        <option value="">— No agrupar: 1 fila = 1 documento —</option>
+        <option v-for="c in analizado.columnas" :key="c" :value="c">Agrupar por «{{ c }}» ({{ analizado.unicos[c] }} grupos)</option>
+      </select>
+      <div v-if="analizado.tipo === 'xlsx'" class="warn" style="margin:-8px 0 12px">Las listas solo funcionan con plantillas Word por ahora.</div>
+      <div v-if="faltaAgrupar" class="warn" style="margin-bottom:10px">Elige una columna: tu plantilla tiene listas y necesita saber qué filas juntar.</div>
       <p class="hint">Usa columnas entre llaves para nombrar cada archivo. Ejemplo: <code>{{ ejemploPatron }}</code>. Si dos filas dan el mismo nombre, se agrega un número.</p>
       <input type="text" v-model="patron" placeholder="{nombre}_{documento}">
       <p class="radios">
@@ -78,7 +95,7 @@
         <label><input type="radio" value="ambos" v-model="formato" :disabled="!pdf"> Ambos</label>
         <span v-if="!pdf" class="warn">(PDF no disponible: el servidor no tiene LibreOffice)</span>
       </p>
-      <button :disabled="cargando" @click="generar">{{ cargando ? 'Generando…' : 'Generar ' + analizado.total + ' documentos (ZIP)' }}</button>
+      <button :disabled="cargando || faltaAgrupar" @click="generar">{{ cargando ? 'Generando…' : 'Generar ' + totalDocs + ' documentos (ZIP)' }}</button>
       <div v-if="listo" class="ok" style="margin-top:10px">✓ Listo, se descargó documentos.zip</div>
     </section>
   </template>
@@ -88,19 +105,26 @@
 const { createApp } = Vue;
 createApp({
   data: () => ({ plantilla:null, datos:null, analizado:null, mapa:{}, patron:'', formato:'original',
-                 cargando:false, error:'', listo:false, pdf:false }),
+                 cargando:false, error:'', listo:false, pdf:false,
+                 fuente:'archivo', sheetUrl:'', cuentaServicio:null, agruparPor:'' }),
   computed: {
+    totalDocs() { return this.agruparPor ? this.analizado.unicos[this.agruparPor] : this.analizado.total; },
+    faltaAgrupar() { return this.analizado.bucles.length > 0 && !this.agruparPor; },
+    tieneDatos() { return this.fuente === 'archivo' ? !!this.datos : this.sheetUrl.length > 20; },
     ejemploPatron() { const c = this.analizado?.columnas || []; return c.slice(0,2).map(x => '{'+x+'}').join('_') || '{nombre}'; }
   },
-  async mounted() { try { this.pdf = (await (await fetch('/api/estado')).json()).pdf; } catch {} },
+  async mounted() { try { const e = await (await fetch('/api/estado')).json(); this.pdf = e.pdf; this.cuentaServicio = e.cuentaServicio; } catch {} },
   methods: {
     async analizar() {
       this.cargando = true; this.error = ''; this.listo = false; this.analizado = null;
-      const fd = new FormData(); fd.append('plantilla', this.plantilla); fd.append('datos', this.datos);
+      const fd = new FormData(); fd.append('plantilla', this.plantilla);
+      if (this.fuente === 'archivo') fd.append('datos', this.datos); else fd.append('sheetUrl', this.sheetUrl);
       try {
         const r = await fetch('/api/analizar', { method:'POST', body: fd });
         const j = await r.json(); if (!r.ok) throw new Error(j.error);
         this.analizado = j; this.mapa = { ...j.mapa };
+        // Si hay listas, sugerimos la primera columna que se repite (varias filas por valor)
+        this.agruparPor = j.bucles.length ? (j.columnas.find(c => j.unicos[c] > 1 && j.unicos[c] < j.total) || '') : '';
         this.patron = (j.columnas[0] ? '{'+j.columnas[0]+'}' : '');
       } catch (e) { this.error = e.message; }
       this.cargando = false;
@@ -109,7 +133,7 @@ createApp({
       this.cargando = true; this.error = ''; this.listo = false;
       try {
         const r = await fetch('/api/generar', { method:'POST', headers:{'Content-Type':'application/json'},
-          body: JSON.stringify({ id:this.analizado.id, mapa:this.mapa, patron:this.patron, formato:this.formato }) });
+          body: JSON.stringify({ id:this.analizado.id, mapa:this.mapa, patron:this.patron, formato:this.formato, agruparPor:this.agruparPor }) });
         if (!r.ok) throw new Error((await r.json()).error);
         const url = URL.createObjectURL(await r.blob());
         const a = document.createElement('a'); a.href = url; a.download = 'documentos.zip'; a.click();

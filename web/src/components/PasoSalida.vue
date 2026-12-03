@@ -1,0 +1,90 @@
+<script setup>
+import { computed } from "vue";
+import { useLote } from "../useLote.js";
+
+const { analizado, mapa, agruparPor, patron, formato, pdf, qr, totalDocs, faltaAgrupar, generando, listo, errorGenerar, generar,
+  previaUrl, cargandoPrevia, errorPrevia, verPrevia, limpiarPrevia } = useLote();
+
+// Columnas que irán en el QR: las del documento, sin las que cambian en cada fila de una lista
+const columnasQR = computed(() => [...new Set(
+  Object.entries(mapa.value)
+    .filter(([variable, col]) => col && !analizado.value.enBucle.includes(variable))
+    .map(([, col]) => col))]);
+
+const ejemploPatron = computed(() =>
+  analizado.value.columnas.slice(0, 2).map((c) => `{${c}}`).join("_") || "{nombre}");
+</script>
+
+<template>
+  <section class="card">
+    <h2><span class="step">3</span>Agrupación, nombre y formato</h2>
+
+    <div v-if="analizado.bucles.length" class="hint">
+      Tu plantilla tiene listas: <code v-for="b in analizado.bucles" :key="b" style="margin-right: 6px">[[#{{ b }}]]</code>
+      Cada fila de la lista sale de una fila de tus datos.
+    </div>
+    <p class="hint" style="margin-bottom: 6px">¿Varias filas de tus datos van en un mismo documento (por ejemplo, las materias de un alumno)? Elige la columna que las junta.</p>
+    <select v-model="agruparPor" :disabled="analizado.tipo === 'xlsx'" style="margin-bottom: 14px">
+      <option value="">— No agrupar: 1 fila = 1 documento —</option>
+      <option v-for="c in analizado.columnas" :key="c" :value="c">Agrupar por «{{ c }}» ({{ analizado.unicos[c] }} grupos)</option>
+    </select>
+    <div v-if="analizado.tipo === 'xlsx'" class="warn" style="margin: -8px 0 12px">Las listas solo funcionan con plantillas Word por ahora.</div>
+    <div v-if="faltaAgrupar" class="warn" style="margin-bottom: 10px">Elige una columna: tu plantilla tiene listas y necesita saber qué filas juntar.</div>
+
+    <p class="hint">Usa columnas entre llaves para nombrar cada archivo. Ejemplo: <code>{{ ejemploPatron }}</code>. Si dos filas dan el mismo nombre, se agrega un número.</p>
+    <input type="text" v-model="patron" placeholder="{nombre}_{documento}">
+
+    <p class="radios">
+      <label><input type="radio" value="original" v-model="formato"> {{ analizado.tipo.toUpperCase() }}</label>
+      <label><input type="radio" value="pdf" v-model="formato" :disabled="!pdf"> PDF</label>
+      <label><input type="radio" value="ambos" v-model="formato" :disabled="!pdf"> Ambos</label>
+      <span v-if="!pdf" class="warn">(PDF no disponible: el servidor no tiene LibreOffice)</span>
+    </p>
+
+    <div v-if="formato !== 'original'" class="qrbox">
+      <label class="chk"><input type="checkbox" v-model="qr.activo" @change="limpiarPrevia"> Incrustar un código QR en cada PDF</label>
+
+      <template v-if="qr.activo">
+        <p class="radios">
+          <label><input type="radio" value="datos" v-model="qr.modo" @change="limpiarPrevia"> Datos del documento</label>
+          <label><input type="radio" value="texto" v-model="qr.modo" @change="limpiarPrevia"> Texto o enlace</label>
+        </p>
+        <p v-if="qr.modo === 'datos'" class="hint">
+          El QR llevará: <b>{{ columnasQR.join(", ") || "(ninguna columna conectada)" }}</b>. Sale sin tildes para que cualquier lector lo muestre igual.
+        </p>
+        <template v-else>
+          <p class="hint">Escribe el texto o enlace. Usa columnas entre llaves, por ejemplo <code>https://colegio.edu.bo/verificar/{{ "{" + (analizado.columnas[0] || "Documento") + "}" }}</code>. En enlaces, los valores se codifican solos.</p>
+          <input type="text" v-model="qr.texto" placeholder="https://…/{Documento}" @input="limpiarPrevia">
+        </template>
+
+        <div class="grid3">
+          <label>Posición
+            <select v-model="qr.posicion" @change="limpiarPrevia">
+              <option value="inferior-derecha">Abajo a la derecha</option>
+              <option value="inferior-izquierda">Abajo a la izquierda</option>
+              <option value="superior-derecha">Arriba a la derecha</option>
+              <option value="superior-izquierda">Arriba a la izquierda</option>
+            </select></label>
+          <label>Tamaño (cm)
+            <input type="number" min="1" max="10" step="0.5" v-model.number="qr.tamanoCm" @input="limpiarPrevia"></label>
+          <label>Página
+            <select v-model="qr.pagina" @change="limpiarPrevia">
+              <option value="primera">Primera</option>
+              <option value="ultima">Última</option>
+            </select></label>
+        </div>
+
+        <p><button class="sec" :disabled="cargandoPrevia || faltaAgrupar" @click="verPrevia">{{ cargandoPrevia ? "Preparando…" : "Ver vista previa del primer documento" }}</button></p>
+        <div v-if="errorPrevia" class="err">{{ errorPrevia }}</div>
+        <p v-if="previaUrl" class="hint"><a :href="previaUrl" target="_blank" rel="noopener">Abrir la vista previa en otra pestaña</a> (útil si tu navegador no muestra PDF aquí).</p>
+        <iframe v-if="previaUrl" :src="previaUrl" class="previa" title="Vista previa del primer documento"></iframe>
+      </template>
+    </div>
+
+    <button :disabled="generando || faltaAgrupar" @click="generar">
+      {{ generando ? "Generando…" : `Generar ${totalDocs} documentos (ZIP)` }}
+    </button>
+    <div v-if="errorGenerar" class="err">{{ errorGenerar }}</div>
+    <div v-if="listo" class="ok" style="margin-top: 10px">✓ Listo, se descargó documentos.zip</div>
+  </section>
+</template>
