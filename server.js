@@ -10,12 +10,12 @@ import { dirname, join } from "node:path";
 import { existsSync } from "node:fs";
 import {
   tipoPlantilla, variablesDePlantilla, leerDatos, autoMapear,
-  generarUno, convertirAPdf, libreOfficeDisponible, nombreArchivo,
-  agruparFilas, valoresDeFila, contarUnicos,
+  libreOfficeDisponible, agruparFilas, contarUnicos,
 } from "./src/engine.js";
 import { leerGoogleSheet, emailCuentaServicio } from "./src/sheets.js";
-import { opcionesQR, textoQR, estamparQR } from "./src/qr.js";
+import { opcionesQR } from "./src/qr.js";
 import { ErrorUsuario } from "./src/errores.js";
+import { ejecutarLote, armarZip, LoteCancelado, pasosTotales } from "./src/lote.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -104,30 +104,20 @@ function columnasQR(s, mapa) {
   return [...new Set(cols)];
 }
 
-/** Genera los documentos (Word/Excel) de los grupos indicados. Guarda la fila base de cada uno para el QR. */
-async function construirArchivos(s, grupos, mapa, patron) {
-  const usados = new Set();
-  const archivos = [];
-  for (const [i, filas] of grupos.entries()) {
-    const valores = valoresDeFila(filas[0], mapa); // campos sueltos: salen de la primera fila del grupo
-    for (const b of s.bucles) valores[b] = filas.map((f) => valoresDeFila(f, mapa));
-    const buffer = await generarUno(s.plantilla, s.tipo, valores);
-    archivos.push({ nombre: `${nombreArchivo(patron, filas[0], i, usados)}.${s.tipo}`, buffer, fila: filas[0] });
-  }
-  return archivos;
+/** Parámetros comunes para ejecutar un lote (el mismo camino para trabajos, descarga directa y vista previa). */
+function paramsLote(s, body, formato) {
+  const { mapa, patron = "", agruparPor = "" } = body;
+  const qr = qrDe(body, formato);
+  const grupos = gruposDe(s, agruparPor);
+  const aPdf = formato === "pdf" || formato === "ambos";
+  return { aPdf, qr, grupos, mapa, patron, formato,
+    colsQr: qr ? columnasQR(s, mapa) : [],
+    filaDe: ((nums) => (f) => nums.get(f))(new Map(s.datos.filas.map((f, i) => [f, i + 2]))) }; // +2: la fila 1 de la hoja son los títulos
 }
 
-/** Convierte a PDF y, si se pidió, incrusta el QR en cada uno. */
-async function aPdf(s, archivos, mapa, qr) {
-  if (!(await libreOfficeDisponible()))
+async function exigirLibreOffice(aPdf) {
+  if (aPdf && !(await libreOfficeDisponible()))
     throw new ErrorUsuario("El servidor no tiene LibreOffice instalado para generar PDF");
-  const pdfs = await convertirAPdf(archivos);
-  if (!qr) return pdfs;
-  const cols = columnasQR(s, mapa);
-  if (qr.modo === "datos" && !cols.length) throw new ErrorUsuario("No hay columnas conectadas para poner en el QR");
-  for (const [i, pdf] of pdfs.entries())
-    pdf.buffer = await estamparQR(pdf.buffer, textoQR(qr, archivos[i].fila, cols), qr);
-  return pdfs;
 }
 
 function qrDe(body, formato) {
@@ -144,41 +134,110 @@ function responderError(res, e) {
   res.status(500).json({ error: "Error generando: " + (detalle || e.message) });
 }
 
+// ---------- Trabajos en segundo plano (con progreso) ----------
+// El navegador inicia el trabajo y luego pregunta cada medio segundo cómo va. Así funciona con lotes
+// de minutos, incluso detrás de un servidor web que corta las conexiones largas.
+const trabajos = new Map(); // id -> trabajo
+const MAX_ACTIVOS = 2;
+setInterval(() => {
+  for (const [id, t] of trabajos) if (t.expira < Date.now()) trabajos.delete(id);
+}, 60_000).unref();
+
+app.post("/api/trabajos", async (req, res) => {
+  try {
+    const { id, formato = "original" } = req.body;
+    const s = sesionDe(id);
+    const P = paramsLote(s, req.body, formato);
+    await exigirLibreOffice(P.aPdf);
+    if ([...trabajos.values()].filter((t) => t.estado === "en_curso").length >= MAX_ACTIVOS)
+      throw new ErrorUsuario("Hay otros lotes en curso. Espera a que terminen e inténtalo de nuevo.", 429);
+
+    const t = {
+      id: randomUUID(), estado: "en_curso", fase: "Preparando", total: P.grupos.length,
+      pasos: 0, pasosTotal: pasosTotales(P.grupos.length, P.aPdf),
+      ok: 0, errores: 0, avisos: 0, eventos: [], inicio: Date.now(), fin: null,
+      zip: null, error: null, cancelar: false, expira: Date.now() + 3600_000,
+    };
+    trabajos.set(t.id, t);
+    res.status(202).json({ trabajo: t.id, total: t.total });
+
+    ejecutarLote({
+      s, ...P,
+      cancelado: () => t.cancelar,
+      avanzar: (n = 1) => { t.pasos += n; },
+      emitir: (ev) => {
+        if (ev.tipo === "fase") t.fase = ev.texto;
+        else if (ev.estado === "ok") { t.ok++; if (ev.avisos?.length) t.avisos++; }
+        else t.errores++;
+        t.eventos.push(ev);
+      },
+    }).then(async (r) => {
+      t.fase = "Armando el ZIP";
+      t.zip = r.salida.length ? await armarZip(r.salida, r.informe) : null;
+      t.estado = "terminado"; t.fase = "Terminado";
+    }).catch((e) => {
+      if (e instanceof LoteCancelado) { t.estado = "cancelado"; t.fase = "Cancelado"; }
+      else { t.estado = "fallido"; t.fase = "Detenido"; t.error = e instanceof ErrorUsuario ? e.message : "Error inesperado: " + e.message; }
+    }).finally(() => { t.fin = Date.now(); t.expira = Date.now() + 3600_000; });
+  } catch (e) { responderError(res, e); }
+});
+
+app.get("/api/trabajos/:id", (req, res) => {
+  const t = trabajos.get(req.params.id);
+  if (!t) return res.status(404).json({ error: "El trabajo ya no existe (expiró o el servidor se reinició)" });
+  const desde = Math.max(0, parseInt(req.query.desde) || 0);
+  res.json({
+    estado: t.estado, fase: t.fase, total: t.total, ok: t.ok, errores: t.errores, avisos: t.avisos,
+    porcentaje: t.pasosTotal ? Math.min(100, Math.round((t.pasos / t.pasosTotal) * 100)) : 100,
+    inicio: t.inicio, fin: t.fin, error: t.error, descarga: !!t.zip,
+    eventos: t.eventos.slice(desde), siguiente: t.eventos.length,
+  });
+});
+
+app.get("/api/trabajos/:id/zip", (req, res) => {
+  const t = trabajos.get(req.params.id);
+  if (!t?.zip) return res.status(404).json({ error: "No hay ZIP disponible para este trabajo" });
+  res.setHeader("Content-Type", "application/zip");
+  res.setHeader("Content-Disposition", 'attachment; filename="documentos.zip"');
+  res.end(t.zip);
+});
+
+app.delete("/api/trabajos/:id", (req, res) => {
+  const t = trabajos.get(req.params.id);
+  if (t) t.cancelar = true; // el ejecutor lo revisa entre documentos y entre tandas de PDF
+  res.json({ ok: true });
+});
+
+// ---------- Descarga directa (sin pantalla de progreso): útil para pruebas y para usar la API desde otro programa ----------
 app.post("/api/generar", async (req, res) => {
   try {
-    const { id, mapa, patron = "", formato = "original", agruparPor = "" } = req.body;
+    const { id, formato = "original" } = req.body;
     const s = sesionDe(id);
-    const qr = qrDe(req.body, formato);
-    const grupos = gruposDe(s, agruparPor);
-    const archivos = await construirArchivos(s, grupos, mapa, patron);
-
-    let salida = archivos;
-    if (formato === "pdf" || formato === "ambos") {
-      const pdfs = await aPdf(s, archivos, mapa, qr);
-      salida = formato === "pdf" ? pdfs : [...archivos, ...pdfs];
+    const P = paramsLote(s, req.body, formato);
+    await exigirLibreOffice(P.aPdf);
+    const r = await ejecutarLote({ s, ...P });
+    if (!r.salida.length) {
+      const e = r.errores[0];
+      throw new ErrorUsuario(`No se pudo generar ningún documento. ${e.mensaje} ${e.causa}`);
     }
-
     res.setHeader("Content-Type", "application/zip");
     res.setHeader("Content-Disposition", 'attachment; filename="documentos.zip"');
-    const zip = archiver("zip", { zlib: { level: 6 } });
-    zip.on("error", () => res.destroy());
-    zip.pipe(res);
-    for (const a of salida) zip.append(a.buffer, { name: a.nombre });
-    await zip.finalize();
+    res.setHeader("X-Documentos-Con-Error", String(r.errores.length));
+    res.end(await armarZip(r.salida, r.informe));
   } catch (e) { responderError(res, e); }
 });
 
 // Vista previa: solo el PRIMER documento, en PDF y con QR, para revisar posición y tamaño antes del lote completo
 app.post("/api/previa", async (req, res) => {
   try {
-    const { id, mapa, patron = "", agruparPor = "" } = req.body;
-    const s = sesionDe(id);
-    const qr = qrDe(req.body, "pdf");
-    const archivos = await construirArchivos(s, gruposDe(s, agruparPor).slice(0, 1), mapa, patron);
-    const [pdf] = await aPdf(s, archivos, mapa, qr);
+    const s = sesionDe(req.body.id);
+    const P = paramsLote(s, req.body, "pdf");
+    await exigirLibreOffice(true);
+    const r = await ejecutarLote({ s, ...P, grupos: P.grupos.slice(0, 1) });
+    if (r.errores.length) throw new ErrorUsuario(`${r.errores[0].mensaje} ${r.errores[0].causa}`);
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", 'inline; filename="previa.pdf"');
-    res.end(pdf.buffer);
+    res.end(r.salida[0].buffer);
   } catch (e) { responderError(res, e); }
 });
 

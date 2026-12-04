@@ -1,8 +1,9 @@
 <script setup>
 import { computed } from "vue";
 import { useLote } from "../useLote.js";
+import PanelProgreso from "./PanelProgreso.vue";
 
-const { analizado, mapa, agruparPor, patron, formato, pdf, qr, totalDocs, faltaAgrupar, generando, listo, errorGenerar, generar,
+const { analizado, mapa, agruparPor, patron, formato, pdf, qr, totalDocs, faltaAgrupar, generando, errorGenerar, trabajo, generar,
   previaUrl, cargandoPrevia, errorPrevia, verPrevia, limpiarPrevia } = useLote();
 
 // Columnas que irán en el QR: las del documento, sin las que cambian en cada fila de una lista
@@ -82,9 +83,9 @@ const ejemploPatron = computed(() =>
     </div>
 
     <button :disabled="generando || faltaAgrupar" @click="generar">
-      {{ generando ? "Generando…" : `Generar ${totalDocs} documentos (ZIP)` }}
+      {{ generando ? "Generando…" : `Generar ${totalDocs} documentos` }}
     </button>
     <div v-if="errorGenerar" class="err">{{ errorGenerar }}</div>
-    <div v-if="listo" class="ok" style="margin-top: 10px">✓ Listo, se descargó documentos.zip</div>
+    <PanelProgreso v-if="trabajo" />
   </section>
 </template>

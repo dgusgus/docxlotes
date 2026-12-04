@@ -59,3 +59,15 @@ En el paso 3, con salida PDF o Ambos, marca «Incrustar un código QR en cada PD
 - Posición (4 esquinas), tamaño (1 a 10 cm, por defecto 3) y página (primera o última).
 - «Ver vista previa» genera solo el primer documento para revisar posición y tamaño antes del lote completo. Si el QR tapa algo, cambia la esquina.
 - Límite: unos 1200 caracteres por QR; si te pasas, el sistema avisa.
+
+## Pantalla de progreso y errores
+Al pulsar «Generar», el servidor trabaja en segundo plano y la pantalla muestra, con el estilo de la terminal del CLI:
+- Barra de progreso, tiempo transcurrido y tiempo restante estimado.
+- Contadores: ✅ listos · ⚠️ avisos · ❌ errores.
+- Un registro con cada documento: ✅ generado, ⚠️ generado pero con campos vacíos, ❌ no se pudo generar (con el motivo y «qué pudo pasar»). Se indica la **fila de la hoja** (la fila 1 son los títulos) para encontrarla rápido.
+- **Un error en un documento no tira el lote:** se generan los demás. Los documentos con error no van en el ZIP, que trae un `INFORME.txt` con errores y avisos.
+- Si los primeros 5 documentos fallan, se detiene solo (evita llenar la pantalla de errores iguales).
+- Botón **Cancelar**. Máximo 2 lotes a la vez en el servidor.
+- Los trabajos se guardan 1 hora; si el servidor se reinicia, se pierden.
+
+API (por si la usas desde otro programa): `POST /api/trabajos` → `GET /api/trabajos/:id?desde=N` → `GET /api/trabajos/:id/zip`, y `DELETE /api/trabajos/:id` para cancelar. `POST /api/generar` entrega el ZIP directo, sin progreso.
