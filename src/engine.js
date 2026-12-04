@@ -214,9 +214,24 @@ export async function libreOfficeDisponible() {
   return (await rutaSoffice()) !== null;
 }
 
-/** Convierte varios archivos de una sola vez (abrir LibreOffice cuesta; así se paga 1 vez) */
-export async function convertirAPdf(archivos /* [{nombre, buffer}] */) {
+const TANDA = 40;            // archivos por cada arranque de LibreOffice
+const TIEMPO_MAX_MS = 180_000; // si una tanda se cuelga, se corta
+
+/**
+ * Convierte varios archivos a PDF y avisa documento por documento.
+ * Abrir LibreOffice cuesta, así que se hace por tandas (no 1 por 1), pero NO en una sola llamada gigante:
+ * con cientos de archivos LibreOffice se salta algunos sin avisar (medido: 247 de 300, código de salida 0).
+ * Por eso se verifica que cada PDF exista y se reintenta lo que falte.
+ *
+ * alListo(k, { buffer } | { error })  se llama apenas cada documento queda listo (o definitivamente fallido),
+ *                                     y se espera a que termine (así se puede estampar el QR al vuelo).
+ * cancelado()                         si devuelve true, se detiene entre tandas (lanza «cancelado»).
+ */
+export async function convertirAPdf(archivos /* [{nombre, buffer}] */, { alListo = async () => {}, cancelado = () => false } = {}) {
+  const soffice = await rutaSoffice();
+  if (!soffice) throw new Error("LibreOffice no está instalado");
   const dir = await mkdtemp(join(tmpdir(), "lo-"));
+  const perfil = `-env:UserInstallation=${pathToFileURL(join(dir, "profile")).href}`;
   try {
     const entradas = [];
     for (const [i, a] of archivos.entries()) {
@@ -225,22 +240,42 @@ export async function convertirAPdf(archivos /* [{nombre, buffer}] */) {
       await writeFile(f, a.buffer);
       entradas.push(f);
     }
-    const soffice = await rutaSoffice();
-    if (!soffice) throw new Error("LibreOffice no está instalado");
-    await new Promise((resolve, reject) => {
+    const pdfDe = (i) => join(dir, `f${i}.pdf`);
+    const entregados = new Set();
+    const entregar = async (i) => {
+      if (entregados.has(i) || !existsSync(pdfDe(i))) return;
+      entregados.add(i);
+      await alListo(i, { buffer: await readFile(pdfDe(i)) });
+    };
+
+    const correr = (indices) => new Promise((resolve) => {
       // pathToFileURL arma una URL válida también con rutas de Windows (C:\\Users\\…)
-      const p = spawn(soffice, [
-        "--headless", "--convert-to", "pdf", "--outdir", dir,
-        `-env:UserInstallation=${pathToFileURL(join(dir, "profile")).href}`, ...entradas,
-      ]);
-      p.on("error", reject);
-      p.on("close", (c) => (c === 0 ? resolve() : reject(new Error("LibreOffice falló"))));
+      const p = spawn(soffice, ["--headless", "--convert-to", "pdf", "--outdir", dir, perfil,
+        ...indices.map((i) => entradas[i])], { stdio: "ignore" });
+      const t = setTimeout(() => p.kill(), TIEMPO_MAX_MS);
+      p.on("error", () => { clearTimeout(t); resolve(); });
+      p.on("close", () => { clearTimeout(t); resolve(); });
     });
-    const salida = [];
-    for (const [i, a] of archivos.entries()) {
-      salida.push({ nombre: a.nombre.replace(/\.[^.]+$/, ".pdf"), buffer: await readFile(join(dir, `f${i}.pdf`)) });
+    const enTandas = async (indices) => {
+      for (let k = 0; k < indices.length; k += TANDA) {
+        if (cancelado()) throw new Error("cancelado");
+        const tanda = indices.slice(k, k + TANDA);
+        await correr(tanda);
+        for (const i of tanda) await entregar(i);
+      }
+    };
+
+    let faltan = archivos.map((_, i) => i);
+    for (let intento = 1; intento <= 3 && faltan.length; intento++) {
+      await enTandas(faltan);
+      faltan = faltan.filter((i) => !entregados.has(i));
+      if (faltan.length && intento === 2) { // último recurso: uno por uno
+        for (const i of faltan) { await correr([i]); await entregar(i); }
+        faltan = faltan.filter((i) => !entregados.has(i));
+      }
     }
-    return salida;
+    for (const i of faltan)
+      await alListo(i, { error: "LibreOffice no generó el PDF de este documento" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
