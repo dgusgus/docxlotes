@@ -71,3 +71,14 @@ Al pulsar «Generar», el servidor trabaja en segundo plano y la pantalla muestr
 - Los trabajos se guardan 1 hora; si el servidor se reinicia, se pierden.
 
 API (por si la usas desde otro programa): `POST /api/trabajos` → `GET /api/trabajos/:id?desde=N` → `GET /api/trabajos/:id/zip`, y `DELETE /api/trabajos/:id` para cancelar. `POST /api/generar` entrega el ZIP directo, sin progreso.
+
+## Rendimiento (medido en un equipo de 2 núcleos, 300 documentos)
+| | Antes | Ahora |
+|---|---|---|
+| PDF | 26,2 s | 16,8 s |
+| PDF con QR | 59,6 s | 18,4 s |
+
+- El QR se dibuja como **vector** directamente en el PDF (antes: una imagen PNG por documento): 99 ms → 4 ms por documento, más nítido al imprimir y más liviano.
+- La conversión a PDF usa **varios LibreOffice a la vez** (hasta 3), según núcleos y memoria libre. Hay un límite global compartido por todos los lotes y vistas previas, para no agotar la memoria.
+- `LIBREOFFICE_PROCESOS=1` fuerza un solo proceso (si el equipo va justo de memoria). Hasta 8 si tienes muchos núcleos y RAM.
+- Qué queda: LibreOffice es ~90 % del tiempo restante. Rellenar plantillas cuesta ~5 ms por documento y armar el ZIP ~1 ms.

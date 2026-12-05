@@ -98,6 +98,15 @@ try {
     if (r.status === 202) ids.push((await r.json()).trabajo); else { assert.strictEqual(r.status, 429); console.log("E) el 3.er lote simultáneo se rechaza (429):", (await r.json()).error); }
   }
   assert.strictEqual(ids.length, 2);
+  // Con 2 lotes grandes corriendo, nunca debe haber más LibreOffice abiertos que el límite global
+  const limite = Number((await (await fetch(`${base}/api/estado`)).json()).procesosPdf);
+  let maximo = 0;
+  for (let k = 0; k < 20; k++) {
+    await new Promise((r) => setTimeout(r, 300));
+    try { maximo = Math.max(maximo, Number(execFileSync("sh", ["-c", "pgrep -fc '[s]office\\.bin' || true"]).toString().trim())); } catch {}
+  }
+  console.log(`E2) LibreOffice simultáneos: máximo observado ${maximo} (límite global ${limite})`);
+  assert(maximo >= 1 && maximo <= limite, `máximo ${maximo} > límite ${limite}`);
   for (const id of ids) await json(`/api/trabajos/${id}`, null, "DELETE");
   assert.strictEqual((await fetch(`${base}/api/trabajos/no-existe`)).status, 404);
   for (const id of ids) await esperar(id);

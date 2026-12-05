@@ -113,6 +113,7 @@ export async function ejecutarLote({ s, grupos, filaDe, mapa, patron, formato, q
             }
             if (errorQr) return fallar(it, errorQr, "qr");
             it.pdf = pdf;
+            if (formato === "pdf") it.buffer = null; // el Word intermedio ya no hace falta: libera memoria en lotes grandes
             avanzar(PESO_PDF);
             terminar(it, "ok");
             await cederTurno();

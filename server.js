@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { existsSync } from "node:fs";
 import {
   tipoPlantilla, variablesDePlantilla, leerDatos, autoMapear,
-  libreOfficeDisponible, agruparFilas, contarUnicos,
+  libreOfficeDisponible, procesosLibreOffice, agruparFilas, contarUnicos,
 } from "./src/engine.js";
 import { leerGoogleSheet, emailCuentaServicio } from "./src/sheets.js";
 import { opcionesQR } from "./src/qr.js";
@@ -37,7 +37,7 @@ app.use(express.static(DIST));
 const nombreReal = (f) => Buffer.from(f.originalname, "latin1").toString("utf8");
 
 app.get("/api/estado", async (_req, res) => {
-  res.json({ pdf: await libreOfficeDisponible(), cuentaServicio: emailCuentaServicio() });
+  res.json({ pdf: await libreOfficeDisponible(), cuentaServicio: emailCuentaServicio(), procesosPdf: procesosLibreOffice() });
 });
 
 app.post("/api/analizar", upload.fields([{ name: "plantilla", maxCount: 1 }, { name: "datos", maxCount: 1 }]),

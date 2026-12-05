@@ -6,7 +6,7 @@ import Docxtemplater from "docxtemplater";
 import ExcelJS from "exceljs";
 import { spawn } from "node:child_process";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tmpdir, availableParallelism, freemem } from "node:os";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -214,14 +214,44 @@ export async function libreOfficeDisponible() {
   return (await rutaSoffice()) !== null;
 }
 
-const TANDA = 40;            // archivos por cada arranque de LibreOffice
+const TANDA = 40;              // máximo de archivos por cada arranque de LibreOffice
 const TIEMPO_MAX_MS = 180_000; // si una tanda se cuelga, se corta
+const MB = 1024 * 1024;
+
+/**
+ * Cuántos LibreOffice correr a la vez. Medido con 300 documentos en 2 núcleos: 25 s → 14 s con 2 procesos.
+ * Se limita por núcleos y por memoria libre (cada LibreOffice usa ~300-600 MB) para no ahogar equipos modestos.
+ * Se puede forzar con la variable LIBREOFFICE_PROCESOS (por ejemplo, 1 si el equipo va justo de memoria).
+ */
+export function procesosLibreOffice() {
+  const manual = parseInt(process.env.LIBREOFFICE_PROCESOS);
+  if (manual > 0) return Math.min(manual, 8);
+  const nucleos = availableParallelism?.() ?? 2;
+  const porMemoria = Math.floor(freemem() / (600 * MB));
+  return Math.max(1, Math.min(3, nucleos, porMemoria));
+}
+
+// Límite GLOBAL de LibreOffice abiertos a la vez, compartido por todos los lotes y vistas previas.
+// Sin esto, 2 lotes simultáneos × 3 procesos = 6 LibreOffice, y un equipo modesto se queda sin memoria.
+let capacidad = null, ocupados = 0;
+const enEspera = [];
+function adquirir() {
+  capacidad ??= procesosLibreOffice();
+  if (ocupados < capacidad) { ocupados++; return Promise.resolve(); }
+  return new Promise((r) => enEspera.push(r));
+}
+function liberar() {
+  const siguiente = enEspera.shift();
+  if (siguiente) siguiente(); // el lugar pasa directo al siguiente que espera
+  else ocupados--;
+}
 
 /**
  * Convierte varios archivos a PDF y avisa documento por documento.
- * Abrir LibreOffice cuesta, así que se hace por tandas (no 1 por 1), pero NO en una sola llamada gigante:
+ * Abrir LibreOffice cuesta ~1,3 s, así que se hace por tandas (no 1 por 1), pero NO en una sola llamada gigante:
  * con cientos de archivos LibreOffice se salta algunos sin avisar (medido: 247 de 300, código de salida 0).
- * Por eso se verifica que cada PDF exista y se reintenta lo que falte.
+ * Por eso se verifica que cada PDF exista y se reintenta lo que falte. Varias tandas corren en paralelo,
+ * cada una con su propio perfil de LibreOffice (si compartieran uno, se bloquearían entre sí).
  *
  * alListo(k, { buffer } | { error })  se llama apenas cada documento queda listo (o definitivamente fallido),
  *                                     y se espera a que termine (así se puede estampar el QR al vuelo).
@@ -230,8 +260,9 @@ const TIEMPO_MAX_MS = 180_000; // si una tanda se cuelga, se corta
 export async function convertirAPdf(archivos /* [{nombre, buffer}] */, { alListo = async () => {}, cancelado = () => false } = {}) {
   const soffice = await rutaSoffice();
   if (!soffice) throw new Error("LibreOffice no está instalado");
+  const procesos = procesosLibreOffice();
   const dir = await mkdtemp(join(tmpdir(), "lo-"));
-  const perfil = `-env:UserInstallation=${pathToFileURL(join(dir, "profile")).href}`;
+  const hijos = new Set();
   try {
     const entradas = [];
     for (const [i, a] of archivos.entries()) {
@@ -248,35 +279,55 @@ export async function convertirAPdf(archivos /* [{nombre, buffer}] */, { alListo
       await alListo(i, { buffer: await readFile(pdfDe(i)) });
     };
 
-    const correr = (indices) => new Promise((resolve) => {
-      // pathToFileURL arma una URL válida también con rutas de Windows (C:\\Users\\…)
-      const p = spawn(soffice, ["--headless", "--convert-to", "pdf", "--outdir", dir, perfil,
-        ...indices.map((i) => entradas[i])], { stdio: "ignore" });
-      const t = setTimeout(() => p.kill(), TIEMPO_MAX_MS);
-      p.on("error", () => { clearTimeout(t); resolve(); });
-      p.on("close", () => { clearTimeout(t); resolve(); });
-    });
-    const enTandas = async (indices) => {
-      for (let k = 0; k < indices.length; k += TANDA) {
-        if (cancelado()) throw new Error("cancelado");
-        const tanda = indices.slice(k, k + TANDA);
-        await correr(tanda);
-        for (const i of tanda) await entregar(i);
-      }
+    // w = número de trabajador: cada uno tiene su propio perfil de LibreOffice
+    const correr = async (indices, w) => {
+      await adquirir(); // espera su turno si ya hay demasiados LibreOffice abiertos en el servidor
+      try {
+        await new Promise((resolve) => {
+          // pathToFileURL arma una URL válida también con rutas de Windows (C:\\Users\\…)
+          const perfil = `-env:UserInstallation=${pathToFileURL(join(dir, `perfil${w}`)).href}`;
+          const p = spawn(soffice, ["--headless", "--convert-to", "pdf", "--outdir", dir, perfil,
+            ...indices.map((i) => entradas[i])], { stdio: "ignore" });
+          hijos.add(p);
+          const t = setTimeout(() => p.kill(), TIEMPO_MAX_MS);
+          const fin = () => { clearTimeout(t); hijos.delete(p); resolve(); };
+          p.on("error", fin);
+          p.on("close", fin);
+        });
+      } finally { liberar(); }
     };
 
+    /** Reparte `indices` en tandas de `tam` y las procesa con varios trabajadores a la vez. */
+    const ronda = async (indices, tam) => {
+      const tandas = [];
+      for (let k = 0; k < indices.length; k += tam) tandas.push(indices.slice(k, k + tam));
+      let siguiente = 0, parar = false, primerError = null;
+      const trabajador = async (w) => {
+        while (!parar) {
+          if (cancelado()) throw new Error("cancelado");
+          const k = siguiente++;
+          if (k >= tandas.length) return;
+          await correr(tandas[k], w);
+          for (const i of tandas[k]) { if (parar) return; await entregar(i); }
+        }
+      };
+      const n = Math.min(procesos, tandas.length);
+      await Promise.all(Array.from({ length: n }, (_, w) =>
+        trabajador(w).catch((e) => { parar = true; primerError ??= e; })));
+      if (primerError) { for (const h of hijos) h.kill(); throw primerError; }
+    };
+
+    // Tandas más chicas si hay varios trabajadores, para que todos tengan algo que hacer (mínimo 10 por arranque)
+    const tamTanda = (n) => Math.max(10, Math.min(TANDA, Math.ceil(n / procesos)));
     let faltan = archivos.map((_, i) => i);
     for (let intento = 1; intento <= 3 && faltan.length; intento++) {
-      await enTandas(faltan);
+      await ronda(faltan, intento === 3 ? 1 : tamTanda(faltan.length)); // último recurso: uno por uno
       faltan = faltan.filter((i) => !entregados.has(i));
-      if (faltan.length && intento === 2) { // último recurso: uno por uno
-        for (const i of faltan) { await correr([i]); await entregar(i); }
-        faltan = faltan.filter((i) => !entregados.has(i));
-      }
     }
     for (const i of faltan)
       await alListo(i, { error: "LibreOffice no generó el PDF de este documento" });
   } finally {
+    for (const h of hijos) h.kill();
     await rm(dir, { recursive: true, force: true });
   }
 }
