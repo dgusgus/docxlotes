@@ -1,15 +1,15 @@
 <script setup>
 import { computed } from "vue";
-import { useLote } from "../useLote.js";
+import { useLote, FIJO } from "../useLote.js";
 import PanelProgreso from "./PanelProgreso.vue";
 
-const { analizado, mapa, agruparPor, patron, formato, pdf, qr, totalDocs, faltaAgrupar, generando, errorGenerar, trabajo, generar,
+const { analizado, mapa, docsEnTotal, modoSeleccion, seleccion, infoSeleccion, seleccionInvalida, agruparPor, patron, formato, pdf, qr, totalDocs, faltaAgrupar, generando, errorGenerar, trabajo, generar,
   previaUrl, cargandoPrevia, errorPrevia, verPrevia, limpiarPrevia } = useLote();
 
 // Columnas que irán en el QR: las del documento, sin las que cambian en cada fila de una lista
 const columnasQR = computed(() => [...new Set(
   Object.entries(mapa.value)
-    .filter(([variable, col]) => col && !analizado.value.enBucle.includes(variable))
+    .filter(([variable, col]) => col && col !== FIJO && !analizado.value.enBucle.includes(variable))
     .map(([, col]) => col))]);
 
 const ejemploPatron = computed(() =>
@@ -31,6 +31,19 @@ const ejemploPatron = computed(() =>
     </select>
     <div v-if="analizado.tipo === 'xlsx'" class="warn" style="margin: -8px 0 12px">Las listas solo funcionan con plantillas Word por ahora.</div>
     <div v-if="faltaAgrupar" class="warn" style="margin-bottom: 10px">Elige una columna: tu plantilla tiene listas y necesita saber qué filas juntar.</div>
+
+    <p class="hint" style="margin-bottom: 6px"><b>¿Qué documentos generar?</b> Tu lote tiene <b>{{ docsEnTotal }}</b> {{ docsEnTotal === 1 ? "documento" : "documentos" }} en total.</p>
+    <p class="radios">
+      <label><input type="radio" value="todos" v-model="modoSeleccion"> Todos (1 al {{ docsEnTotal }})</label>
+      <label><input type="radio" value="algunos" v-model="modoSeleccion"> Solo algunos</label>
+    </p>
+    <template v-if="modoSeleccion === 'algunos'">
+      <p class="hint">Escribe el número de cada documento, contando desde el 1 (el primero) hasta el {{ docsEnTotal }}.
+        Ejemplos: <code>50-150</code> · <code>99</code> · <code>1-10, 25, 99</code> · <code>500-</code> (hasta el final).</p>
+      <input type="text" v-model="seleccion" placeholder="50-150">
+      <div v-if="infoSeleccion?.error" class="err" style="margin: 6px 0 12px">{{ infoSeleccion.error }}</div>
+      <p v-else-if="infoSeleccion?.total" class="hint">Se generarán <b>{{ infoSeleccion.total }}</b> de {{ infoSeleccion.de }} documentos.</p>
+    </template>
 
     <p class="hint">Usa columnas entre llaves para nombrar cada archivo. Ejemplo: <code>{{ ejemploPatron }}</code>. Si dos filas dan el mismo nombre, se agrega un número.</p>
     <input type="text" v-model="patron" placeholder="{nombre}_{documento}">
@@ -75,15 +88,15 @@ const ejemploPatron = computed(() =>
             </select></label>
         </div>
 
-        <p><button class="sec" :disabled="cargandoPrevia || faltaAgrupar" @click="verPrevia">{{ cargandoPrevia ? "Preparando…" : "Ver vista previa del primer documento" }}</button></p>
+        <p><button class="sec" :disabled="cargandoPrevia || faltaAgrupar || seleccionInvalida" @click="verPrevia">{{ cargandoPrevia ? "Preparando…" : "Ver vista previa del primer documento" }}</button></p>
         <div v-if="errorPrevia" class="err">{{ errorPrevia }}</div>
         <p v-if="previaUrl" class="hint"><a :href="previaUrl" target="_blank" rel="noopener">Abrir la vista previa en otra pestaña</a> (útil si tu navegador no muestra PDF aquí).</p>
         <iframe v-if="previaUrl" :src="previaUrl" class="previa" title="Vista previa del primer documento"></iframe>
       </template>
     </div>
 
-    <button :disabled="generando || faltaAgrupar" @click="generar">
-      {{ generando ? "Generando…" : `Generar ${totalDocs} documentos` }}
+    <button :disabled="generando || faltaAgrupar || seleccionInvalida" @click="generar">
+      {{ generando ? "Generando…" : `Generar ${totalDocs} ${totalDocs === 1 ? "documento" : "documentos"}` }}
     </button>
     <div v-if="errorGenerar" class="err">{{ errorGenerar }}</div>
     <PanelProgreso v-if="trabajo" />

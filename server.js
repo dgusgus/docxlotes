@@ -14,6 +14,8 @@ import {
 } from "./src/engine.js";
 import { leerGoogleSheet, emailCuentaServicio } from "./src/sheets.js";
 import { opcionesQR } from "./src/qr.js";
+import { fechaDe, marcasDeFecha, marcasDe, NOMBRES_MARCAS } from "./src/texto.js";
+import { parsearSeleccion } from "./src/seleccion.js";
 import { ErrorUsuario } from "./src/errores.js";
 import { ejecutarLote, armarZip, LoteCancelado, pasosTotales } from "./src/lote.js";
 
@@ -68,7 +70,7 @@ app.post("/api/analizar", upload.fields([{ name: "plantilla", maxCount: 1 }, { n
         unicos: contarUnicos(datos.filas, datos.columnas),
         columnas: datos.columnas, hojas: datos.hojas, hoja: datos.hoja,
         total: datos.filas.length,
-        muestra: datos.filas.slice(0, 3),
+                muestra: datos.filas.slice(0, 3),
         mapa: autoMapear(variables, datos.columnas),
       });
     } catch (e) {
@@ -105,15 +107,57 @@ function columnasQR(s, mapa) {
 }
 
 /** Parámetros comunes para ejecutar un lote (el mismo camino para trabajos, descarga directa y vista previa). */
-function paramsLote(s, body, formato) {
-  const { mapa, patron = "", agruparPor = "" } = body;
-  const qr = qrDe(body, formato);
-  const grupos = gruposDe(s, agruparPor);
-  const aPdf = formato === "pdf" || formato === "ambos";
-  return { aPdf, qr, grupos, mapa, patron, formato,
-    colsQr: qr ? columnasQR(s, mapa) : [],
-    filaDe: ((nums) => (f) => nums.get(f))(new Map(s.datos.filas.map((f, i) => [f, i + 2]))) }; // +2: la fila 1 de la hoja son los títulos
+/** parsearSeleccion lanza Error simple (módulo puro); aquí pasa a ser un error para el usuario (400) */
+function filtroSeleccion(texto, total) {
+  try { return parsearSeleccion(texto, total); } catch (e) { throw new ErrorUsuario(e.message); }
 }
+
+function paramsLote(s, body, formato) {
+  const { patron = "", agruparPor = "" } = body;
+  const mapa = body.mapa ?? {};
+  const qr = qrDe(body, formato);
+  const fijos = fijosDe(s, body.fijos, mapa);
+  let grupos = gruposDe(s, agruparPor);
+  let numeros = grupos.map((_, i) => i + 1); // número de documento de cada grupo (en el lote completo)
+  const filaDe = ((nums) => (f) => nums.get(f))(new Map(s.datos.filas.map((f, i) => [f, s.datos.numeros[i]])));
+  if (String(body.seleccion ?? "").trim()) {
+    const ok = filtroSeleccion(body.seleccion, grupos.length);
+    numeros = grupos.map((_, i) => i + 1).filter(ok);
+    grupos = numeros.map((n) => grupos[n - 1]);
+  }
+  const aPdf = formato === "pdf" || formato === "ambos";
+  return { aPdf, qr, grupos, numeros, mapa, patron, formato, fijos, filaDe,
+    marcasFecha: marcasDeFecha(fechaDe(body.zona)), // la fecha se calcula UNA vez por lote, en la zona de la persona
+    colsQr: qr ? columnasQR(s, mapa) : [] };
+}
+
+/** Valida los textos fijos: solo variables de la plantilla y marcas que existan */
+function fijosDe(s, fijos = {}, mapa) {
+  const r = {};
+  for (const [v, texto] of Object.entries(fijos ?? {})) {
+    if (!String(texto).trim()) continue; // vacío = como no conectado
+    if (!(v in mapa)) throw new ErrorUsuario(`«${v}» no es una variable de la plantilla`);
+    const validas = [...NOMBRES_MARCAS, ...s.datos.columnas];
+    const malas = marcasDe(texto).filter((m) => !validas.includes(m));
+    if (malas.length)
+      throw new ErrorUsuario(`En el texto de «${v}» hay marcas que no existen: ${malas.map((m) => "{" + m + "}").join(", ")}. Disponibles: ${NOMBRES_MARCAS.map((m) => "{" + m + "}").join(", ")} y las columnas de tus datos.`);
+    r[v] = String(texto);
+    mapa[v] = ""; // un texto fijo reemplaza a la columna
+  }
+  return r;
+}
+
+// Comprobación en vivo de «¿qué documentos generar?» (la pantalla la llama mientras escribes)
+app.post("/api/seleccion", (req, res) => {
+  try {
+    const s = sesionDe(req.body.id);
+    const de = gruposDe(s, req.body.agruparPor || "").length;
+    const ok = filtroSeleccion(req.body.seleccion, de);
+    res.json({ total: Array.from({ length: de }, (_, i) => i + 1).filter(ok).length, de });
+  } catch (e) {
+    res.status(e instanceof ErrorUsuario ? e.status : 400).json({ error: e.message });
+  }
+});
 
 async function exigirLibreOffice(aPdf) {
   if (aPdf && !(await libreOfficeDisponible()))
@@ -233,7 +277,7 @@ app.post("/api/previa", async (req, res) => {
     const s = sesionDe(req.body.id);
     const P = paramsLote(s, req.body, "pdf");
     await exigirLibreOffice(true);
-    const r = await ejecutarLote({ s, ...P, grupos: P.grupos.slice(0, 1) });
+    const r = await ejecutarLote({ s, ...P, grupos: P.grupos.slice(0, 1), numeros: P.numeros.slice(0, 1) });
     if (r.errores.length) throw new ErrorUsuario(`${r.errores[0].mensaje} ${r.errores[0].causa}`);
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", 'inline; filename="previa.pdf"');

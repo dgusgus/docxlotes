@@ -60,6 +60,25 @@ En el paso 3, con salida PDF o Ambos, marca «Incrustar un código QR en cada PD
 - «Ver vista previa» genera solo el primer documento para revisar posición y tamaño antes del lote completo. Si el QR tapa algo, cambia la esquina.
 - Límite: unos 1200 caracteres por QR; si te pasas, el sistema avisa.
 
+## Textos fijos (fecha de hoy, datos repetidos)
+
+En el paso 2, en vez de una columna elige **✏️ Escribir un texto fijo…** y escribe lo que quieras. Puedes usar marcas:
+`{hoy}` → 05/12/2026 · `{hoy_largo}` → 5 de diciembre de 2026 · `{anio}` → 2026 · `{NombreDeColumna}` → valor de la fila.
+Ejemplo: `Oruro, {hoy_largo}`. La fecha usa **tu zona horaria** (no la del servidor) y es la misma en todo el lote.
+Para que la plantilla use la fecha de hoy, pon `[[fecha]]` en el Word donde hoy hay una fecha escrita a mano.
+
+## Generar solo algunos documentos
+
+En el paso 3 la pantalla te dice cuántos documentos tiene el lote («Tu lote tiene 100 documentos en total»). Elige **Solo algunos** y escribe
+el número de cada documento, contando desde el 1: `50-150` · `99` · `1-10, 25, 99` · `500-` (hasta el final).
+No importa en qué fila de Excel empiecen tus datos ni si hay filas en blanco. Con agrupación (listas) cuenta cada grupo como un documento.
+En errores y avisos verás «Documento 37 (fila 38 de la hoja)», para ubicarlo en Excel y repetir solo esos.
+
+## Limpiar y empezar otro lote
+
+El botón **🧹 Limpiar y empezar otro lote** (al final de la página) vacía archivos, textos fijos y selección sin recargar la página.
+Se desactiva mientras un lote está corriendo (cancélalo primero).
+
 ## Pantalla de progreso y errores
 Al pulsar «Generar», el servidor trabaja en segundo plano y la pantalla muestra, con el estilo de la terminal del CLI:
 - Barra de progreso, tiempo transcurrido y tiempo restante estimado.

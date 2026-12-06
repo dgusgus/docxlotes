@@ -6,5 +6,6 @@ export default defineConfig({
   root: "web",
   plugins: [vue()],
   build: { outDir: "dist", emptyOutDir: true },
-  server: { port: 5173, proxy: { "/api": "http://localhost:3000" } },
+  server: { port: 5173, fs: { allow: [".."] }, // permite importar src/texto.js (compartido con el servidor)
+     proxy: { "/api": "http://localhost:3000" } },
 });

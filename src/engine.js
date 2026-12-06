@@ -3,6 +3,7 @@
 // celdas ni columnas escritas en el código como en el CLI anterior.
 import PizZip from "pizzip";
 import Docxtemplater from "docxtemplater";
+import { aplicarTexto } from "./texto.js";
 import ExcelJS from "exceljs";
 import { spawn } from "node:child_process";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
@@ -119,7 +120,7 @@ export async function leerDatos(buffer, nombreArchivo, hoja) {
   ws.getRow(1).eachCell({ includeEmpty: true }, (c, i) => { cab[i - 1] = valorPlano(c.value).trim(); });
   const columnas = cab.map((c, i) => c || `columna_${i + 1}`);
 
-  const filas = [];
+  const filas = [], numeros = []; // numeros[i] = número de fila real en la hoja (hay filas en blanco que se saltan)
   ws.eachRow((row, n) => {
     if (n === 1) return;
     const obj = {};
@@ -129,17 +130,17 @@ export async function leerDatos(buffer, nombreArchivo, hoja) {
       if (v) vacia = false;
       obj[c] = v;
     });
-    if (!vacia) filas.push(obj);
+    if (!vacia) { filas.push(obj); numeros.push(n); }
   });
-  return { hojas, hoja: ws.name, columnas, filas };
+  return { hojas, hoja: ws.name, columnas, filas, numeros };
 }
 
 /** Misma salida que leerDatos, pero desde una matriz de textos (fila 1 = encabezados) */
 export function datosDesdeMatriz(matriz) {
   const cab = (matriz[0] ?? []).map((c) => String(c ?? "").trim());
   const columnas = cab.map((c, i) => c || `columna_${i + 1}`);
-  const filas = [];
-  for (const r of matriz.slice(1)) {
+  const filas = [], numeros = [];
+  for (const [k, r] of matriz.slice(1).entries()) {
     const obj = {};
     let vacia = true;
     columnas.forEach((c, i) => {
@@ -147,9 +148,9 @@ export function datosDesdeMatriz(matriz) {
       if (v) vacia = false;
       obj[c] = v;
     });
-    if (!vacia) filas.push(obj);
+    if (!vacia) { filas.push(obj); numeros.push(k + 2); }
   }
-  return { hojas: [], hoja: "", columnas, filas };
+  return { hojas: [], hoja: "", columnas, filas, numeros };
 }
 
 /** Sugiere qué columna corresponde a cada variable comparando nombres normalizados */
@@ -367,9 +368,11 @@ export function agruparFilas(filas, columna) {
 }
 
 /** { variable: valor } de una fila, según el mapeo variable -> columna */
-export function valoresDeFila(fila, mapa) {
+export function valoresDeFila(fila, mapa, fijos = {}, marcasFecha = {}) {
   const v = {};
   for (const [variable, columna] of Object.entries(mapa)) v[variable] = columna ? fila[columna] ?? "" : "";
+  // texto fijo escrito a mano (puede llevar {hoy}, {Columna}…): gana sobre la columna
+  for (const [variable, texto] of Object.entries(fijos)) v[variable] = aplicarTexto(texto, fila, marcasFecha);
   return v;
 }
 

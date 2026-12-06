@@ -34,3 +34,9 @@ export async function previa(payload) {
   if (!r.ok) await leerJson(r);
   return r.blob();
 }
+
+/** ¿Es válida esta selección de filas? Devuelve { total, de } o lanza el motivo. */
+export const validarSeleccion = (payload) =>
+  fetch("/api/seleccion", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  }).then(leerJson);

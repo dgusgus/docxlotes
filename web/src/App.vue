@@ -5,7 +5,7 @@ import PasoArchivos from "./components/PasoArchivos.vue";
 import PasoMapeo from "./components/PasoMapeo.vue";
 import PasoSalida from "./components/PasoSalida.vue";
 
-const { analizado, cargarEstado } = useLote();
+const { analizado, generando, nuevoLote, cargarEstado } = useLote();
 onMounted(cargarEstado);
 </script>
 
@@ -17,6 +17,9 @@ onMounted(cargarEstado);
     <template v-if="analizado">
       <PasoMapeo />
       <PasoSalida />
+      <p class="limpiar">
+        <button class="sec" :disabled="generando" :title="generando ? 'Espera a que termine o cancela el lote' : ''" @click="nuevoLote">🧹 Limpiar y empezar otro lote</button>
+      </p>
     </template>
   </main>
 </template>

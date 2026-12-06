@@ -1,6 +1,6 @@
 // Estado compartido de los 3 pasos. Un solo lugar = los componentes quedan simples
 // y se puede reutilizar o probar sin tocar la pantalla.
-import { reactive, computed, toRefs } from "vue";
+import { reactive, computed, toRefs, watch } from "vue";
 import * as api from "./api.js";
 
 const s = reactive({
@@ -10,19 +10,42 @@ const s = reactive({
   // resultado de leer los archivos
   analizado: null,
   // paso 2 y 3
-  mapa: {}, agruparPor: "", patron: "", formato: "original",
+  mapa: {}, fijos: {}, // fijos[variable] = texto escrito a mano (cuando mapa[variable] === FIJO)
+  modoSeleccion: "todos", seleccion: "", infoSeleccion: null, // infoSeleccion: { total } | { error } | null
+  agruparPor: "", patron: "", formato: "original",
   qr: { activo: false, modo: "datos", texto: "", posicion: "inferior-derecha", tamanoCm: 3, pagina: "primera" },
   previaUrl: "", cargandoPrevia: false, errorPrevia: "",
   // estado de la interfaz
   leyendo: false, generando: false, errorLeer: "", errorGenerar: "",
   // trabajo en curso o terminado (null = ninguno): estado, contadores, y el registro de eventos (log)
   trabajo: null,
+  claveArchivos: 0, // cambia al limpiar: obliga a los <input type=file> a vaciarse (si no, no dejan elegir el mismo archivo otra vez)
 });
+
+export const FIJO = "__fijo__"; // opción especial del selector de columna: «escribir un texto fijo»
+const zona = Intl.DateTimeFormat().resolvedOptions().timeZone; // la fecha de hoy se calcula en TU zona horaria
 
 const tieneDatos = computed(() =>
   s.fuente === "archivo" ? !!s.datos : s.sheetUrl.length > 20);
+const docsEnTotal = computed(() => s.agruparPor ? s.analizado.unicos[s.agruparPor] : s.analizado.total);
 const totalDocs = computed(() =>
-  s.agruparPor ? s.analizado.unicos[s.agruparPor] : s.analizado.total);
+  s.modoSeleccion === "algunos" && s.infoSeleccion?.total ? s.infoSeleccion.total : docsEnTotal.value);
+const seleccionInvalida = computed(() =>
+  s.modoSeleccion === "algunos" && (!s.seleccion.trim() || !s.infoSeleccion || !!s.infoSeleccion.error));
+
+// Valida la selección en el servidor mientras se escribe (con una pequeña espera para no preguntar en cada tecla)
+let espera = null, versionSel = 0;
+watch(() => [s.modoSeleccion, s.seleccion, s.agruparPor, s.analizado?.id], () => {
+  clearTimeout(espera); s.infoSeleccion = null;
+  if (s.modoSeleccion !== "algunos" || !s.seleccion.trim() || !s.analizado) return;
+  const mia = ++versionSel;
+  espera = setTimeout(async () => {
+    try {
+      const r = await api.validarSeleccion({ id: s.analizado.id, agruparPor: s.agruparPor, seleccion: s.seleccion });
+      if (mia === versionSel) s.infoSeleccion = r;
+    } catch (e) { if (mia === versionSel) s.infoSeleccion = { error: e.message }; }
+  }, 350);
+});
 const faltaAgrupar = computed(() => s.analizado.bucles.length > 0 && !s.agruparPor);
 
 function limpiarPrevia() {
@@ -60,11 +83,27 @@ async function sondear() {
 
 /** Lo que se envía al servidor. El QR solo viaja si está activo y la salida incluye PDF. */
 function cuerpo() {
+  const mapa = {}, fijos = {};
+  for (const [v, col] of Object.entries(s.mapa)) {
+    if (col === FIJO) { mapa[v] = ""; fijos[v] = s.fijos[v] ?? ""; } else mapa[v] = col;
+  }
   return {
-    id: s.analizado.id, mapa: s.mapa, patron: s.patron,
+    id: s.analizado.id, mapa, fijos, zona, patron: s.patron,
+    seleccion: s.modoSeleccion === "algunos" ? s.seleccion : "",
     formato: s.formato, agruparPor: s.agruparPor,
     qr: s.formato !== "original" && s.qr.activo ? { ...s.qr } : undefined,
   };
+}
+
+/** Botón «Limpiar»: deja todo como recién abierto la página, para preparar otro lote sin recargar. */
+function nuevoLote() {
+  reiniciar();
+  s.plantilla = null; s.datos = null; s.sheetUrl = ""; s.errorLeer = "";
+  s.mapa = {}; s.fijos = {}; s.agruparPor = ""; s.patron = ""; s.formato = "original";
+  s.modoSeleccion = "todos"; s.seleccion = ""; s.infoSeleccion = null;
+  s.qr = { ...s.qr, activo: false, texto: "" };
+  s.claveArchivos++;
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 async function cargarEstado() {
@@ -79,7 +118,8 @@ async function leer() {
   try {
     const j = await api.analizar(fd);
     s.analizado = j;
-    s.mapa = { ...j.mapa };
+    s.mapa = { ...j.mapa }; s.fijos = {};
+    s.modoSeleccion = "todos"; s.seleccion = ""; s.infoSeleccion = null;
     // Con listas, sugerimos la primera columna que se repite (varias filas por valor)
     s.agruparPor = j.bucles.length
       ? j.columnas.find((c) => j.unicos[c] > 1 && j.unicos[c] < j.total) || "" : "";
@@ -118,5 +158,5 @@ async function verPrevia() {
 }
 
 export function useLote() {
-  return { ...toRefs(s), tieneDatos, totalDocs, faltaAgrupar, reiniciar, cargarEstado, leer, generar, cancelar, verPrevia, limpiarPrevia };
+  return { ...toRefs(s), tieneDatos, totalDocs, docsEnTotal, nuevoLote, seleccionInvalida, faltaAgrupar, reiniciar, cargarEstado, leer, generar, cancelar, verPrevia, limpiarPrevia };
 }

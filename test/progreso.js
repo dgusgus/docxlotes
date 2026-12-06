@@ -64,7 +64,7 @@ try {
   assert.strictEqual(lista.filter((n) => n.endsWith(".pdf")).length, 9);
   assert(lista.includes("INFORME.txt") && !lista.includes("Persona_4.pdf"));
   const informe = execFileSync("unzip", ["-p", join(dir, "o.zip"), "INFORME.txt"]).toString();
-  assert(/Fila 5 de la hoja/.test(informe) && /Fila 3 de la hoja/.test(informe) && /Qué pudo pasar/.test(informe));
+  assert(/fila 5 de la hoja/.test(informe) && /fila 3 de la hoja/.test(informe) && /Qué pudo pasar/.test(informe));
   console.log("   ZIP: 9 PDF + INFORME.txt (menciona fila 3 y fila 5)");
 
   // ---------- B) Solo Word, sin QR: termina sin informe si todo está bien ----------

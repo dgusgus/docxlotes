@@ -1,7 +1,7 @@
 <script setup>
 import { useLote } from "../useLote.js";
 
-const { fuente, plantilla, datos, sheetUrl, cuentaServicio, tieneDatos, leyendo, errorLeer, reiniciar, leer } = useLote();
+const { fuente, plantilla, datos, sheetUrl, claveArchivos, cuentaServicio, tieneDatos, leyendo, errorLeer, reiniciar, leer } = useLote();
 
 const elegirPlantilla = (e) => { plantilla.value = e.target.files[0]; reiniciar(); };
 const elegirDatos = (e) => { datos.value = e.target.files[0]; reiniciar(); };
@@ -19,12 +19,12 @@ const elegirDatos = (e) => { datos.value = e.target.files[0]; reiniciar(); };
 
     <div class="row">
       <label class="file" :class="{ ok: plantilla }">
-        <input type="file" accept=".docx,.xlsx" @change="elegirPlantilla">
+        <input :key="claveArchivos" type="file" accept=".docx,.xlsx" @change="elegirPlantilla">
         <b>{{ plantilla ? plantilla.name : "Plantilla (.docx / .xlsx)" }}</b><span>Clic para elegir</span>
       </label>
 
       <label v-if="fuente === 'archivo'" class="file" :class="{ ok: datos }">
-        <input type="file" accept=".xlsx,.csv" @change="elegirDatos">
+        <input :key="claveArchivos" type="file" accept=".xlsx,.csv" @change="elegirDatos">
         <b>{{ datos ? datos.name : "Datos (.xlsx / .csv)" }}</b><span>Clic para elegir</span>
       </label>
       <div v-else>

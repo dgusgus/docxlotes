@@ -26,7 +26,7 @@ const LIMITE = 300; // con lotes enormes solo se dibujan los últimos, para no f
 
 const lineas = computed(() => t.value.log.map((e, k) => {
   if (e.tipo === "fase") return { k, icono: "🔄", texto: e.texto, nivel: "info" };
-  const quien = `Fila ${e.fila} · ${e.nombre}`;
+  const quien = `Documento ${e.num} (fila ${e.fila}) · ${e.nombre}`;
   if (e.estado === "error") return { k, icono: "❌", texto: `${quien} — ${e.mensaje}`, causa: e.causa, nivel: "error" };
   if (e.avisos?.length) return { k, icono: "⚠️", texto: `${quien} — ${e.avisos.join("; ")}`, nivel: "aviso" };
   return { k, icono: "✅", texto: e.nombre, nivel: "ok" };
@@ -71,11 +71,11 @@ function descargarInforme() {
   const avisos = docs.filter((e) => e.estado === "ok" && e.avisos?.length);
   if (errores.length) {
     l.push("", `ERRORES (${errores.length}) — estos documentos NO se generaron:`);
-    for (const e of errores) l.push(`  - Fila ${e.fila} de la hoja (${e.nombre}): ${e.mensaje}`, `      Qué pudo pasar: ${e.causa}`);
+    for (const e of errores) l.push(`  - Documento ${e.num} (fila ${e.fila} de la hoja) ${e.nombre}: ${e.mensaje}`, `      Qué pudo pasar: ${e.causa}`);
   }
   if (avisos.length) {
     l.push("", `AVISOS (${avisos.length}) — se generaron, pero revísalos:`);
-    for (const e of avisos) l.push(`  - Fila ${e.fila} de la hoja (${e.nombre}): ${e.avisos.join("; ")}`);
+    for (const e of avisos) l.push(`  - Documento ${e.num} (fila ${e.fila} de la hoja) ${e.nombre}: ${e.avisos.join("; ")}`);
   }
   const url = URL.createObjectURL(new Blob([l.join("\n") + "\n"], { type: "text/plain;charset=utf-8" }));
   const a = document.createElement("a");

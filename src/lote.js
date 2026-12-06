@@ -40,12 +40,12 @@ export function explicar(e, etapa) {
  * @param emitir   recibe cada evento: { tipo:"fase", texto } | { tipo:"doc", i, fila, nombre, estado, ... }
  * @param avanzar  se llama por cada paso terminado (para la barra de progreso)
  */
-export async function ejecutarLote({ s, grupos, filaDe, mapa, patron, formato, qr, colsQr,
+export async function ejecutarLote({ s, grupos, numeros, filaDe, mapa, patron, formato, qr, colsQr, fijos = {}, marcasFecha = {},
   emitir = () => {}, avanzar = () => {}, cancelado = () => false }) {
   const aPdf = formato === "pdf" || formato === "ambos";
   const usados = new Set();
   const items = grupos.map((filas, i) => ({
-    i, fila: filaDe(filas[0]), filas, nombre: "", mostrar: "", avisos: [], estado: "pendiente", buffer: null, pdf: null,
+    i, num: numeros?.[i] ?? i + 1, fila: filaDe(filas[0]), filas, nombre: "", mostrar: "", avisos: [], estado: "pendiente", buffer: null, pdf: null,
   }));
   let ok = 0, fallosSeguidos = 0;
 
@@ -54,7 +54,7 @@ export async function ejecutarLote({ s, grupos, filaDe, mapa, patron, formato, q
   const terminar = (it, estado, extra = {}) => {
     it.estado = estado;
     Object.assign(it, extra);
-    emitir({ tipo: "doc", i: it.i, fila: it.fila, nombre: it.mostrar, estado,
+    emitir({ tipo: "doc", i: it.i, num: it.num, fila: it.fila, nombre: it.mostrar, estado,
       avisos: it.avisos, mensaje: it.mensaje, causa: it.causa });
     if (estado === "ok") { ok++; fallosSeguidos = 0; }
     else if (++fallosSeguidos >= FALLOS_SEGUIDOS_PARA_DETENER && ok === 0)
@@ -71,18 +71,18 @@ export async function ejecutarLote({ s, grupos, filaDe, mapa, patron, formato, q
   emitir({ tipo: "fase", texto: "Generando documentos" });
   for (const it of items) {
     chequear();
-    const base = nombreArchivo(patron, it.filas[0], it.i, usados);
+    const base = nombreArchivo(patron, it.filas[0], it.num - 1, usados);
     it.nombre = `${base}.${s.tipo}`;
     // Lo que ve la persona en pantalla e informe: el archivo que realmente va a recibir
     it.mostrar = formato === "pdf" ? `${base}.pdf` : formato === "ambos" ? `${base} (.${s.tipo} + .pdf)` : it.nombre;
     let error = null;
     try {
-      const valores = valoresDeFila(it.filas[0], mapa); // campos sueltos: de la primera fila del grupo
-      for (const b of s.bucles) valores[b] = it.filas.map((f) => valoresDeFila(f, mapa));
+      const valores = valoresDeFila(it.filas[0], mapa, fijos, marcasFecha); // campos sueltos: de la primera fila del grupo
+      for (const b of s.bucles) valores[b] = it.filas.map((f) => valoresDeFila(f, mapa, fijos, marcasFecha));
       it.buffer = await generarUno(s.plantilla, s.tipo, valores);
       // Aviso (no error) si hay campos conectados que quedaron vacíos
       const vacios = Object.entries(mapa)
-        .filter(([v, col]) => col && !s.enBucle.includes(v) && !String(it.filas[0][col] ?? "").trim())
+        .filter(([v, col]) => (col || v in fijos) && !s.enBucle.includes(v) && !String(valores[v] ?? "").trim())
         .map(([v]) => v);
       if (vacios.length) it.avisos.push(`Campos vacíos: ${vacios.join(", ")}`);
     } catch (e) { error = e; }
@@ -147,11 +147,11 @@ export function construirInforme(items, total) {
     `Documentos generados: ${ok.length} de ${total}`);
   if (errores.length) {
     l.push("", `ERRORES (${errores.length}) — estos documentos NO se generaron:`);
-    for (const x of errores) l.push(`  - Fila ${x.fila} de la hoja (${x.mostrar}): ${x.mensaje}`, `      Qué pudo pasar: ${x.causa}`);
+    for (const x of errores) l.push(`  - Documento ${x.num} (fila ${x.fila} de la hoja) ${x.mostrar}: ${x.mensaje}`, `      Qué pudo pasar: ${x.causa}`);
   }
   if (avisos.length) {
     l.push("", `AVISOS (${avisos.length}) — se generaron, pero revísalos:`);
-    for (const x of avisos) l.push(`  - Fila ${x.fila} de la hoja (${x.mostrar}): ${x.avisos.join("; ")}`);
+    for (const x of avisos) l.push(`  - Documento ${x.num} (fila ${x.fila} de la hoja) ${x.mostrar}: ${x.avisos.join("; ")}`);
   }
   return l.join("\n") + "\n";
 }

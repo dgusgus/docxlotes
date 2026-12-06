@@ -54,3 +54,4 @@ a.boton { font:inherit; border-radius:8px; padding:10px 18px; background:var(--o
 .linea .ico { flex:none } .linea.error { color:var(--err) } .linea.aviso { color:var(--aviso) } .linea.info { color:var(--mut) }
 .causa { display:block; color:var(--mut); font-size:.8rem }
 button.enlace { background:none; color:var(--pri); padding:2px 0; font-size:.85rem; text-decoration:underline }
+.limpiar { text-align: center; margin: 4px 0 40px; }
