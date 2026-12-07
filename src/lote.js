@@ -20,6 +20,10 @@ const cederTurno = () => new Promise((r) => setImmediate(r)); // deja responder 
 
 /** Traduce un error técnico a algo que el usuario entienda: qué pasó y qué pudo causarlo. */
 export function explicar(e, etapa) {
+  // Un formato [[monto | letras]] que no pudo aplicarse (el dato no es un número, una fecha rara…)
+  const raiz = e.esFormato ? e : e.properties?.errors?.map((x) => x.properties?.rootError).find((r) => r?.esFormato);
+  if (raiz)
+    return { mensaje: raiz.message, causa: "El dato de esta fila no tiene la forma que pide el formato de la plantilla. Corrige el dato en tu hoja y repite solo este documento." };
   const detalle = e.properties?.errors?.map((x) => x.message).join("; ");
   const msg = detalle || e.message || String(e);
   if (etapa === "pdf")

@@ -4,6 +4,7 @@
 import PizZip from "pizzip";
 import Docxtemplater from "docxtemplater";
 import { aplicarTexto } from "./texto.js";
+import { parsearExpresion, aplicarFormatos } from "./formatos.js";
 import ExcelJS from "exceljs";
 import { spawn } from "node:child_process";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
@@ -40,19 +41,44 @@ function variablesDeTexto(texto, set, bucles, dentro, fuera) {
     if (t.startsWith("#")) { bucles.add(t.slice(1).trim()); profundidad++; }
     else if (t.startsWith("/")) profundidad = Math.max(0, profundidad - 1);
     else if (!t.startsWith("^")) {
-      set.add(t);
-      (profundidad > 0 ? dentro : fuera).add(t);
+      const { nombre } = parsearExpresion(t); // [[monto | letras]] → variable «monto» (y avisa si el formato no existe)
+      set.add(nombre);
+      (profundidad > 0 ? dentro : fuera).add(nombre);
     }
   }
 }
 
 function crearDocx(buffer) {
   const zip = new PizZip(buffer);
+  try { return nuevoDocx(zip); } catch (e) {
+    // un formato inexistente llega envuelto en un «Multi error»: mostramos el mensaje claro
+    const raiz = e.properties?.errors?.map((x) => x.properties?.rootError).find((r) => r?.esFormato);
+    throw raiz ?? e;
+  }
+}
+
+function nuevoDocx(zip) {
   return new Docxtemplater(zip, {
     delimiters: { start: "[[", end: "]]" },
     paragraphLoop: true,
     linebreaks: true,
     nullGetter: () => "",
+    // Permite [[monto | letras]]: busca la variable por su nombre (también dentro de listas) y le aplica los formatos
+    parser: (tag) => {
+      if (tag === ".") return { get: (scope) => scope };
+      const { nombre, formatos } = parsearExpresion(tag);
+      return {
+        get(scope, context) {
+          const lista = context?.scopeList?.length ? context.scopeList : [scope];
+          for (let i = lista.length - 1; i >= 0; i--) {
+            const s = lista[i];
+            if (s && typeof s === "object" && Object.hasOwn(s, nombre))
+              return formatos.length && !Array.isArray(s[nombre]) ? aplicarFormatos(s[nombre], formatos) : s[nombre];
+          }
+          return undefined;
+        },
+      };
+    },
   });
 }
 
@@ -172,7 +198,10 @@ export async function generarUno(plantilla, tipo, valores) {
   }
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(plantilla);
-  const reemplazar = (t) => t.replace(VAR_RE, (_, k) => valores[k.trim()] ?? "");
+  const reemplazar = (t) => t.replace(VAR_RE, (_, k) => {
+    const { nombre, formatos } = parsearExpresion(k);
+    return aplicarFormatos(valores[nombre] ?? "", formatos);
+  });
   wb.eachSheet((ws) => ws.eachRow((row) => row.eachCell((cell) => {
     const t = textoCelda(cell);
     if (!t) return;

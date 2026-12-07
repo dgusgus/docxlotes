@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useLote, FIJO } from "../useLote.js";
+import { FORMATOS } from "../../../src/formatos.js";
 import { MARCAS_FECHA, fechaDe, marcasDeFecha, aplicarTexto } from "../../../src/texto.js";
 
 const { analizado, mapa, fijos } = useLote();
@@ -17,6 +18,13 @@ const agregar = (v, marca) => { fijos.value[v] = ((fijos.value[v] ?? "") + marca
     <h2><span class="step">2</span>Conecta cada variable con una columna</h2>
     <p class="hint">Se emparejaron solas las que se llaman igual. Revisa las demás. Filas en tus datos: <b>{{ analizado.total }}</b>.
       ¿Un dato igual para todos (como la fecha de hoy)? Elige <b>✏️ Escribir un texto fijo</b>.</p>
+    <details class="formatos">
+      <summary>Formatos para tu plantilla (monto en letras, fechas, mayúsculas…)</summary>
+      <p class="hint" style="margin: 8px 0 4px">Escribe el formato después de una barra en el Word, y se aplica solo. Se pueden encadenar: <code>[[nombre | minusculas | titulo]]</code></p>
+      <table class="mini-tabla">
+        <tr v-for="(f, nombre) in FORMATOS" :key="nombre"><td><code>{{ f.ejemplo }}</code></td><td>{{ f.ayuda }}</td></tr>
+      </table>
+    </details>
     <table>
       <thead><tr><th>Variable en la plantilla</th><th>Columna de tus datos</th><th>Ejemplo (documento 1)</th></tr></thead>
       <tbody>
@@ -47,6 +55,9 @@ const agregar = (v, marca) => { fijos.value[v] = ((fijos.value[v] ?? "") + marca
 </template>
 
 <style scoped>
+.formatos { margin: 0 0 12px; font-size: 14px; }
+.formatos summary { cursor: pointer; font-weight: 600; }
+.mini-tabla td { padding: 2px 10px 2px 0; border: 0; }
 .chips-marca { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .mini { padding: 2px 8px; font-size: 12px; }
 </style>
