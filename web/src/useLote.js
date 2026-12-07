@@ -12,7 +12,8 @@ const s = reactive({
   // paso 2 y 3
   mapa: {}, fijos: {}, // fijos[variable] = texto escrito a mano (cuando mapa[variable] === FIJO)
   modoSeleccion: "todos", seleccion: "", infoSeleccion: null, // infoSeleccion: { total } | { error } | null
-  agruparPor: "", patron: "", formato: "original",
+  agruparPor: "", patron: "", formato: "original", unir: "no", // unir: "no" | "solo" | "ambos" (PDF único)
+  previaNum: 1,
   qr: { activo: false, modo: "datos", texto: "", posicion: "inferior-derecha", tamanoCm: 3, pagina: "primera" },
   previaUrl: "", cargandoPrevia: false, errorPrevia: "",
   // estado de la interfaz
@@ -90,7 +91,7 @@ function cuerpo() {
   return {
     id: s.analizado.id, mapa, fijos, zona, patron: s.patron,
     seleccion: s.modoSeleccion === "algunos" ? s.seleccion : "",
-    formato: s.formato, agruparPor: s.agruparPor,
+    formato: s.formato, agruparPor: s.agruparPor, unir: s.formato === "original" ? "no" : s.unir,
     qr: s.formato !== "original" && s.qr.activo ? { ...s.qr } : undefined,
   };
 }
@@ -99,7 +100,7 @@ function cuerpo() {
 function nuevoLote() {
   reiniciar();
   s.plantilla = null; s.datos = null; s.sheetUrl = ""; s.errorLeer = "";
-  s.mapa = {}; s.fijos = {}; s.agruparPor = ""; s.patron = ""; s.formato = "original";
+  s.mapa = {}; s.fijos = {}; s.agruparPor = ""; s.patron = ""; s.formato = "original"; s.unir = "no"; s.previaNum = 1;
   s.modoSeleccion = "todos"; s.seleccion = ""; s.infoSeleccion = null;
   s.qr = { ...s.qr, activo: false, texto: "" };
   s.claveArchivos++;
@@ -127,7 +128,7 @@ async function leer() {
     // (así «Documento» o «CI» gana a «Grupo», y los archivos no salen como G1_2, G1_3…)
     const masUnica = [...j.columnas].sort((a, b) => j.unicos[b] - j.unicos[a])[0];
     s.patron = s.agruparPor ? `{${s.agruparPor}}` : masUnica ? `{${masUnica}}` : "";
-    s.formato = "original";
+    s.formato = "original"; s.unir = "no"; s.previaNum = 1;
     s.qr = { ...s.qr, activo: false, texto: "" };
   } catch (e) { s.errorLeer = e.message; }
   s.leyendo = false;
@@ -150,9 +151,13 @@ async function cancelar() {
   try { await api.cancelarTrabajo(s.trabajo.id); } catch { /* el siguiente sondeo mostrará el estado real */ }
 }
 
-async function verPrevia() {
+/** Vista previa de UN documento cualquiera (1 … total). Sirve también para ◀ ▶. */
+async function verPrevia(n = s.previaNum) {
+  n = Math.round(Number(n));
+  if (!Number.isFinite(n)) { s.errorPrevia = "Escribe el número del documento"; return; }
+  s.previaNum = Math.min(Math.max(1, n), docsEnTotal.value);
   s.cargandoPrevia = true; limpiarPrevia();
-  try { s.previaUrl = URL.createObjectURL(await api.previa(cuerpo())); }
+  try { s.previaUrl = URL.createObjectURL(await api.previa({ ...cuerpo(), documento: s.previaNum })); }
   catch (e) { s.errorPrevia = e.message; }
   s.cargandoPrevia = false;
 }

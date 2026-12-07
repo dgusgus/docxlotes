@@ -6,6 +6,7 @@ import { PassThrough } from "node:stream";
 import { generarUno, convertirAPdf, nombreArchivo, valoresDeFila } from "./engine.js";
 import { textoQR, estamparQR } from "./qr.js";
 import { ErrorUsuario } from "./errores.js";
+import { PDFDocument } from "pdf-lib";
 
 export class LoteCancelado extends Error {
   constructor() { super("cancelado"); }
@@ -44,7 +45,7 @@ export function explicar(e, etapa) {
  * @param emitir   recibe cada evento: { tipo:"fase", texto } | { tipo:"doc", i, fila, nombre, estado, ... }
  * @param avanzar  se llama por cada paso terminado (para la barra de progreso)
  */
-export async function ejecutarLote({ s, grupos, numeros, filaDe, mapa, patron, formato, qr, colsQr, fijos = {}, marcasFecha = {},
+export async function ejecutarLote({ s, grupos, numeros, filaDe, mapa, patron, formato, qr, colsQr, unir = "no", fijos = {}, marcasFecha = {},
   emitir = () => {}, avanzar = () => {}, cancelado = () => false }) {
   const aPdf = formato === "pdf" || formato === "ambos";
   const usados = new Set();
@@ -132,14 +133,32 @@ export async function ejecutarLote({ s, grupos, numeros, filaDe, mapa, patron, f
 
   // ---- 3) Armar la lista de archivos de salida ----
   const salida = [];
-  for (const it of items.filter((x) => x.estado === "ok")) {
+  const buenos = items.filter((x) => x.estado === "ok");
+  for (const it of buenos) {
     const pdfNombre = it.nombre.replace(/\.[^.]+$/, ".pdf");
     if (formato === "original" || formato === "ambos") salida.push({ nombre: it.nombre, buffer: it.buffer });
-    if (aPdf) salida.push({ nombre: pdfNombre, buffer: it.pdf });
+    if (aPdf && unir !== "solo") salida.push({ nombre: pdfNombre, buffer: it.pdf });
+  }
+  if (aPdf && unir !== "no" && buenos.length) {
+    chequear();
+    emitir({ tipo: "fase", texto: "Uniendo todo en un solo PDF" });
+    salida.push({ nombre: "TODOS_LOS_DOCUMENTOS.pdf", buffer: await unirPdfs(buenos.map((it) => it.pdf), cancelado) });
   }
   const errores = items.filter((x) => x.estado === "error");
   const avisos = items.filter((x) => x.estado === "ok" && x.avisos.length);
   return { salida, ok, errores, avisos, informe: errores.length || avisos.length ? construirInforme(items, grupos.length) : null };
+}
+
+/** Junta varios PDF en uno solo, en orden (para imprimir todo de una vez). */
+export async function unirPdfs(buffers, cancelado = () => false) {
+  const unido = await PDFDocument.create();
+  for (const b of buffers) {
+    if (cancelado()) throw new LoteCancelado();
+    const pdf = await PDFDocument.load(b);
+    for (const p of await unido.copyPages(pdf, pdf.getPageIndices())) unido.addPage(p);
+    await cederTurno(); // deja responder a las consultas de avance
+  }
+  return Buffer.from(await unido.save());
 }
 
 export function construirInforme(items, total) {

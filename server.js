@@ -126,7 +126,8 @@ function paramsLote(s, body, formato) {
     grupos = numeros.map((n) => grupos[n - 1]);
   }
   const aPdf = formato === "pdf" || formato === "ambos";
-  return { aPdf, qr, grupos, numeros, mapa, patron, formato, fijos, filaDe,
+  const unir = aPdf && ["solo", "ambos"].includes(body.unir) ? body.unir : "no"; // PDF único: solo con salida PDF
+  return { aPdf, unir, qr, grupos, numeros, mapa, patron, formato, fijos, filaDe,
     marcasFecha: marcasDeFecha(fechaDe(body.zona)), // la fecha se calcula UNA vez por lote, en la zona de la persona
     colsQr: qr ? columnasQR(s, mapa) : [] };
 }
@@ -271,13 +272,16 @@ app.post("/api/generar", async (req, res) => {
   } catch (e) { responderError(res, e); }
 });
 
-// Vista previa: solo el PRIMER documento, en PDF y con QR, para revisar posición y tamaño antes del lote completo
+// Vista previa de UN documento (el que pida la persona, por defecto el 1), en PDF y con QR, para revisar antes del lote completo
 app.post("/api/previa", async (req, res) => {
   try {
     const s = sesionDe(req.body.id);
-    const P = paramsLote(s, req.body, "pdf");
+    const P = paramsLote(s, { ...req.body, seleccion: "" }, "pdf"); // la vista previa ve TODOS los documentos, no solo la selección
     await exigirLibreOffice(true);
-    const r = await ejecutarLote({ s, ...P, grupos: P.grupos.slice(0, 1), numeros: P.numeros.slice(0, 1) });
+    const n = Number(req.body.documento ?? 1);
+    if (!Number.isInteger(n) || n < 1 || n > P.grupos.length)
+      throw new ErrorUsuario(`El documento ${req.body.documento} no existe. Hay ${P.grupos.length} (del 1 al ${P.grupos.length}).`);
+    const r = await ejecutarLote({ s, ...P, unir: "no", grupos: [P.grupos[n - 1]], numeros: [n] });
     if (r.errores.length) throw new ErrorUsuario(`${r.errores[0].mensaje} ${r.errores[0].causa}`);
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", 'inline; filename="previa.pdf"');

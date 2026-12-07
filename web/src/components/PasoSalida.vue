@@ -3,7 +3,7 @@ import { computed } from "vue";
 import { useLote, FIJO } from "../useLote.js";
 import PanelProgreso from "./PanelProgreso.vue";
 
-const { analizado, mapa, docsEnTotal, modoSeleccion, seleccion, infoSeleccion, seleccionInvalida, agruparPor, patron, formato, pdf, qr, totalDocs, faltaAgrupar, generando, errorGenerar, trabajo, generar,
+const { analizado, mapa, unir, previaNum, docsEnTotal, modoSeleccion, seleccion, infoSeleccion, seleccionInvalida, agruparPor, patron, formato, pdf, qr, totalDocs, faltaAgrupar, generando, errorGenerar, trabajo, generar,
   previaUrl, cargandoPrevia, errorPrevia, verPrevia, limpiarPrevia } = useLote();
 
 // Columnas que irán en el QR: las del documento, sin las que cambian en cada fila de una lista
@@ -88,11 +88,33 @@ const ejemploPatron = computed(() =>
             </select></label>
         </div>
 
-        <p><button class="sec" :disabled="cargandoPrevia || faltaAgrupar || seleccionInvalida" @click="verPrevia">{{ cargandoPrevia ? "Preparando…" : "Ver vista previa del primer documento" }}</button></p>
-        <div v-if="errorPrevia" class="err">{{ errorPrevia }}</div>
-        <p v-if="previaUrl" class="hint"><a :href="previaUrl" target="_blank" rel="noopener">Abrir la vista previa en otra pestaña</a> (útil si tu navegador no muestra PDF aquí).</p>
-        <iframe v-if="previaUrl" :src="previaUrl" class="previa" title="Vista previa del primer documento"></iframe>
       </template>
+    </div>
+
+    <div v-if="formato !== 'original'" class="qrbox">
+      <p class="hint" style="margin-bottom: 6px"><b>¿Cómo quieres los PDF?</b></p>
+      <select v-model="unir">
+        <option value="no">Un PDF por cada documento</option>
+        <option value="solo">Un solo PDF con todos (para imprimir de una vez)</option>
+        <option value="ambos">Los dos: sueltos y un PDF con todos</option>
+      </select>
+      <p v-if="unir !== 'no'" class="hint" style="margin: 6px 0 0">Saldrá <code>TODOS_LOS_DOCUMENTOS.pdf</code> con los documentos en orden, uno tras otro.</p>
+    </div>
+
+    <div class="qrbox">
+      <p class="hint" style="margin-bottom: 6px"><b>Vista previa</b> — revisa cualquier documento antes de generar el lote (siempre en PDF{{ qr.activo && formato !== 'original' ? ", con el QR" : "" }}).</p>
+      <div v-if="pdf" class="previa-barra">
+        <button class="sec mini" :disabled="cargandoPrevia || previaNum <= 1" title="Documento anterior" @click="verPrevia(previaNum - 1)">◀</button>
+        <label>Documento
+          <input type="number" min="1" :max="docsEnTotal" v-model.number="previaNum" style="width: 90px" @keyup.enter="verPrevia()"></label>
+        <span class="hint" style="margin: 0">de {{ docsEnTotal }}</span>
+        <button class="sec mini" :disabled="cargandoPrevia || previaNum >= docsEnTotal" title="Documento siguiente" @click="verPrevia(previaNum + 1)">▶</button>
+        <button class="sec" :disabled="cargandoPrevia || faltaAgrupar" @click="verPrevia()">{{ cargandoPrevia ? "Preparando…" : "Ver vista previa" }}</button>
+      </div>
+      <p v-else class="warn">La vista previa necesita LibreOffice en el servidor.</p>
+      <div v-if="errorPrevia" class="err">{{ errorPrevia }}</div>
+      <p v-if="previaUrl" class="hint"><a :href="previaUrl" target="_blank" rel="noopener">Abrir la vista previa en otra pestaña</a> (útil si tu navegador no muestra PDF aquí).</p>
+      <iframe v-if="previaUrl" :src="previaUrl" class="previa" title="Vista previa del documento"></iframe>
     </div>
 
     <button :disabled="generando || faltaAgrupar || seleccionInvalida" @click="generar">
@@ -102,3 +124,9 @@ const ejemploPatron = computed(() =>
     <PanelProgreso v-if="trabajo" />
   </section>
 </template>
+
+<style scoped>
+.previa-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.previa-barra label { display: flex; align-items: center; gap: 6px; margin: 0; }
+.mini { padding: 6px 10px; }
+</style>

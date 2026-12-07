@@ -79,6 +79,19 @@ En errores y avisos verás «Documento 37 (fila 38 de la hoja)», para ubicarlo 
 El botón **🧹 Limpiar y empezar otro lote** (al final de la página) vacía archivos, textos fijos y selección sin recargar la página.
 Se desactiva mientras un lote está corriendo (cancélalo primero).
 
+## Formatos en la plantilla
+
+Después de la variable, una barra y el formato: `[[monto | letras]]`. Se encadenan: `[[nombre | minusculas | titulo]]`.
+`mayusculas` · `minusculas` · `titulo` (Juan Pérez de la Cruz) · `letras` (1234,5 → mil doscientos treinta y cuatro 50/100 bolivianos) ·
+`numero_letras` (25 → veinticinco) · `moneda` (1.234,50) · `fecha_larga` (5 de diciembre de 2026) · `fecha_corta` (05/12/2026).
+Si el formato no existe se avisa al subir la plantilla; si un dato no sirve (monto «abc»), solo ese documento falla y el informe dice cuál y por qué.
+En el mapeo, la variable se conecta por su nombre base (`monto`). Funcionan en Word y Excel. Lógica en `src/formatos.js`.
+
+## Vista previa y PDF único
+
+- **Vista previa:** elige el número de documento (o usa ◀ ▶) y se genera solo ese, siempre en PDF y con QR si está activo. Ignora la selección «Solo algunos».
+- **PDF único:** con salida PDF puedes pedir «Un solo PDF con todos» (`TODOS_LOS_DOCUMENTOS.pdf`, en orden) o «Los dos».
+
 ## Pantalla de progreso y errores
 Al pulsar «Generar», el servidor trabaja en segundo plano y la pantalla muestra, con el estilo de la terminal del CLI:
 - Barra de progreso, tiempo transcurrido y tiempo restante estimado.
