@@ -3,7 +3,13 @@ import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue"
 import { useLote } from "../useLote.js";
 import { urlZip } from "../api.js";
 
-const { trabajo: t, cancelar } = useLote();
+const { trabajo: t, cancelar, numerosConError, reintentarFallidos } = useLote();
+
+const copiado = ref(false);
+async function copiarNumeros() {
+  try { await navigator.clipboard.writeText(numerosConError.value); copiado.value = true; setTimeout(() => (copiado.value = false), 2000); }
+  catch { /* sin permiso de portapapeles: los números ya se ven en pantalla */ }
+}
 
 // ---- Tiempo transcurrido y estimado (se refresca cada segundo mientras corre) ----
 const ahora = ref(Date.now());
@@ -111,6 +117,13 @@ function descargarInforme() {
       <a v-if="t.descarga" class="boton" :href="urlZip(t.id)" download>Descargar ZIP</a>
       <button v-if="t.estado !== 'en_curso' && (t.errores || t.avisos)" class="sec" @click="descargarInforme">Descargar informe (.txt)</button>
     </div>
+    <div v-if="t.estado !== 'en_curso' && numerosConError" class="reintento">
+      <p class="hint" style="margin: 0 0 6px">Documentos con error: <b>{{ numerosConError }}</b></p>
+      <button @click="reintentarFallidos">🔁 Reintentar los {{ t.errores }} con error</button>
+      <button class="sec" @click="copiarNumeros">{{ copiado ? "¡Copiado!" : "Copiar números" }}</button>
+      <p class="hint" style="margin: 6px 0 0">«Reintentar» sirve si fue un fallo pasajero. Si el dato estaba mal, corrígelo en tu hoja, súbela otra vez y pega estos números en «Solo algunos».
+        El nuevo ZIP trae solo esos documentos.</p>
+    </div>
     <p v-if="t.descarga && (t.errores || t.avisos)" class="hint">El ZIP ya trae este informe dentro como <code>INFORME.txt</code>. Los documentos con error <b>no</b> están en el ZIP.</p>
 
     <div class="p-filtro">
@@ -129,3 +142,8 @@ function descargarInforme() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.reintento { margin: 10px 0; padding: 10px 12px; border: 1px dashed #d4a017; border-radius: 8px; background: rgba(212,160,23,.08); }
+.reintento button { margin-right: 8px; }
+</style>

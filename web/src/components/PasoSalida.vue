@@ -3,7 +3,7 @@ import { computed } from "vue";
 import { useLote, FIJO } from "../useLote.js";
 import PanelProgreso from "./PanelProgreso.vue";
 
-const { analizado, mapa, unir, previaNum, docsEnTotal, modoSeleccion, seleccion, infoSeleccion, seleccionInvalida, agruparPor, patron, formato, pdf, qr, totalDocs, faltaAgrupar, generando, errorGenerar, trabajo, generar,
+const { analizado, mapa, revision, revisando, errorRevision, revisar, unir, previaNum, docsEnTotal, modoSeleccion, seleccion, infoSeleccion, seleccionInvalida, agruparPor, patron, formato, pdf, qr, totalDocs, faltaAgrupar, generando, errorGenerar, trabajo, generar,
   previaUrl, cargandoPrevia, errorPrevia, verPrevia, limpiarPrevia } = useLote();
 
 // Columnas que irán en el QR: las del documento, sin las que cambian en cada fila de una lista
@@ -117,6 +117,28 @@ const ejemploPatron = computed(() =>
       <iframe v-if="previaUrl" :src="previaUrl" class="previa" title="Vista previa del documento"></iframe>
     </div>
 
+    <div class="qrbox">
+      <p class="hint" style="margin-bottom: 6px"><b>Revisión</b> — busca problemas en <i>todos</i> los documentos sin generar nada (campos vacíos, datos que no calzan con un formato, nombres repetidos, QR muy largo).</p>
+      <button class="sec" :disabled="revisando || faltaAgrupar || seleccionInvalida" @click="revisar">{{ revisando ? "Revisando…" : "🔍 Revisar antes de generar" }}</button>
+      <div v-if="errorRevision" class="err">{{ errorRevision }}</div>
+      <div v-if="revision" class="revision">
+        <p v-if="!revision.conError && !revision.conAviso && !revision.globales.length" class="ok-rev">✅ Todo en orden: los {{ revision.total }} documentos están listos para generar.</p>
+        <p v-else class="hint" style="margin: 10px 0 4px">
+          De {{ revision.total }} documentos:
+          <b>{{ revision.listos }}</b> sin errores<span v-if="revision.conError"> · <b class="mal">❌ {{ revision.conError }} con error</b></span><span v-if="revision.conAviso"> · ⚠️ {{ revision.conAviso }} con avisos</span>.
+        </p>
+        <p v-for="g in revision.globales" :key="g" class="warn">⚠️ {{ g }}</p>
+        <div v-if="revision.problemas.length" class="log" style="max-height: 220px">
+          <div v-for="(p, k) in revision.problemas" :key="k" :class="['linea', p.nivel]">
+            <span class="ico">{{ p.nivel === "error" ? "❌" : "⚠️" }}</span>
+            <span>Documento {{ p.num }} (fila {{ p.fila }}) — {{ p.texto }}</span>
+          </div>
+          <p v-if="revision.ocultos" class="hint" style="margin: 6px 0 0">… y {{ revision.ocultos }} problemas más.</p>
+        </div>
+        <p v-if="revision.conError" class="hint" style="margin: 6px 0 0">Los documentos con error no se generarán. Corrige tu hoja y vuelve a subirla, o genera igual: el informe los listará.</p>
+      </div>
+    </div>
+
     <button :disabled="generando || faltaAgrupar || seleccionInvalida" @click="generar">
       {{ generando ? "Generando…" : `Generar ${totalDocs} ${totalDocs === 1 ? "documento" : "documentos"}` }}
     </button>
@@ -126,6 +148,8 @@ const ejemploPatron = computed(() =>
 </template>
 
 <style scoped>
+.ok-rev { color: #166534; font-weight: 600; margin: 10px 0 0; }
+.mal { color: #b91c1c; }
 .previa-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .previa-barra label { display: flex; align-items: center; gap: 6px; margin: 0; }
 .mini { padding: 6px 10px; }

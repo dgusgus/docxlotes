@@ -27,3 +27,16 @@ export function parsearSeleccion(texto, total) {
   }
   return (n) => rangos.some(([a, b]) => n >= a && n <= b);
 }
+
+/** [3, 7, 8, 9, 12] → «3, 7-9, 12» (para pegarlo en «Solo algunos») */
+export function comprimirNumeros(numeros) {
+  const n = [...new Set(numeros)].sort((a, b) => a - b);
+  const partes = [];
+  for (let i = 0; i < n.length; i++) {
+    let j = i;
+    while (j + 1 < n.length && n[j + 1] === n[j] + 1) j++;
+    partes.push(j > i ? `${n[i]}-${n[j]}` : String(n[i]));
+    i = j;
+  }
+  return partes.join(", ");
+}

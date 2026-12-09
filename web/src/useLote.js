@@ -2,6 +2,7 @@
 // y se puede reutilizar o probar sin tocar la pantalla.
 import { reactive, computed, toRefs, watch } from "vue";
 import * as api from "./api.js";
+import { comprimirNumeros } from "../../src/seleccion.js";
 
 const s = reactive({
   // paso 1
@@ -14,6 +15,7 @@ const s = reactive({
   modoSeleccion: "todos", seleccion: "", infoSeleccion: null, // infoSeleccion: { total } | { error } | null
   agruparPor: "", patron: "", formato: "original", unir: "no", // unir: "no" | "solo" | "ambos" (PDF único)
   previaNum: 1,
+  revision: null, revisando: false, errorRevision: "", // revisión previa (sin generar)
   qr: { activo: false, modo: "datos", texto: "", posicion: "inferior-derecha", tamanoCm: 3, pagina: "primera" },
   previaUrl: "", cargandoPrevia: false, errorPrevia: "",
   // estado de la interfaz
@@ -33,6 +35,10 @@ const totalDocs = computed(() =>
   s.modoSeleccion === "algunos" && s.infoSeleccion?.total ? s.infoSeleccion.total : docsEnTotal.value);
 const seleccionInvalida = computed(() =>
   s.modoSeleccion === "algunos" && (!s.seleccion.trim() || !s.infoSeleccion || !!s.infoSeleccion.error));
+
+// La revisión describe una configuración concreta: si algo cambia, ya no vale
+watch(() => s.analizado && JSON.stringify([s.mapa, s.fijos, s.patron, s.formato, s.agruparPor, s.qr, s.modoSeleccion, s.seleccion]),
+  () => { s.revision = null; s.errorRevision = ""; });
 
 // Valida la selección en el servidor mientras se escribe (con una pequeña espera para no preguntar en cada tecla)
 let espera = null, versionSel = 0;
@@ -151,6 +157,25 @@ async function cancelar() {
   try { await api.cancelarTrabajo(s.trabajo.id); } catch { /* el siguiente sondeo mostrará el estado real */ }
 }
 
+/** Revisa todo el lote sin generar nada: vacíos, formatos inválidos, nombres repetidos, QR demasiado largo. */
+async function revisar() {
+  s.revisando = true; s.errorRevision = ""; s.revision = null;
+  try { s.revision = await api.revisar(cuerpo()); }
+  catch (e) { s.errorRevision = e.message; }
+  s.revisando = false;
+}
+
+/** Documentos que fallaron en el último trabajo, como «3, 7-9» */
+const numerosConError = computed(() => comprimirNumeros(
+  (s.trabajo?.log ?? []).filter((e) => e.tipo === "doc" && e.estado === "error").map((e) => e.num)));
+
+/** Repite solo los que fallaron (útil si fue un fallo pasajero de LibreOffice; si era un dato malo, corrígelo y sube el archivo de nuevo). */
+function reintentarFallidos() {
+  if (!numerosConError.value) return;
+  s.modoSeleccion = "algunos"; s.seleccion = numerosConError.value;
+  return generar();
+}
+
 /** Vista previa de UN documento cualquiera (1 … total). Sirve también para ◀ ▶. */
 async function verPrevia(n = s.previaNum) {
   n = Math.round(Number(n));
@@ -163,5 +188,5 @@ async function verPrevia(n = s.previaNum) {
 }
 
 export function useLote() {
-  return { ...toRefs(s), tieneDatos, totalDocs, docsEnTotal, nuevoLote, seleccionInvalida, faltaAgrupar, reiniciar, cargarEstado, leer, generar, cancelar, verPrevia, limpiarPrevia };
+  return { ...toRefs(s), tieneDatos, totalDocs, numerosConError, revisar, reintentarFallidos, docsEnTotal, nuevoLote, seleccionInvalida, faltaAgrupar, reiniciar, cargarEstado, leer, generar, cancelar, verPrevia, limpiarPrevia };
 }

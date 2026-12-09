@@ -17,6 +17,7 @@ import { opcionesQR } from "./src/qr.js";
 import { fechaDe, marcasDeFecha, marcasDe, NOMBRES_MARCAS } from "./src/texto.js";
 import { parsearSeleccion } from "./src/seleccion.js";
 import { ErrorUsuario } from "./src/errores.js";
+import { revisarLote } from "./src/revision.js";
 import { ejecutarLote, armarZip, LoteCancelado, pasosTotales } from "./src/lote.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -52,7 +53,7 @@ app.post("/api/analizar", upload.fields([{ name: "plantilla", maxCount: 1 }, { n
         return res.status(400).json({ error: "Faltan la plantilla o la fuente de datos (archivo o enlace de Google Sheets)" });
 
       const tipo = tipoPlantilla(nombreReal(fp));
-      const { variables, bucles, enBucle } = await variablesDePlantilla(fp.buffer, tipo);
+      const { variables, bucles, enBucle, formatos } = await variablesDePlantilla(fp.buffer, tipo);
       if (!variables.length)
         return res.status(400).json({ error: "No encontré variables. Escribe los campos así: [[nombre]]" });
 
@@ -64,7 +65,7 @@ app.post("/api/analizar", upload.fields([{ name: "plantilla", maxCount: 1 }, { n
         return res.status(400).json({ error: `Máximo ${MAX_FILAS} filas por lote` });
 
       const id = randomUUID();
-      sesiones.set(id, { plantilla: fp.buffer, tipo, datos, bucles, enBucle, expira: Date.now() + 3600_000 });
+      sesiones.set(id, { plantilla: fp.buffer, tipo, datos, bucles, enBucle, formatos, expira: Date.now() + 3600_000 });
       res.json({
         id, tipo, variables, bucles, enBucle,
         unicos: contarUnicos(datos.filas, datos.columnas),
@@ -178,6 +179,15 @@ function responderError(res, e) {
   const detalle = e.properties?.errors?.map((x) => x.message).join("; ");
   res.status(500).json({ error: "Error generando: " + (detalle || e.message) });
 }
+
+// Revisión previa: encuentra problemas SIN generar nada (vacíos, formatos inválidos, nombres repetidos, QR muy largo)
+app.post("/api/revisar", (req, res) => {
+  try {
+    const s = sesionDe(req.body.id);
+    const formato = req.body.formato ?? "original";
+    res.json(revisarLote({ s, ...paramsLote(s, req.body, formato) }));
+  } catch (e) { responderError(res, e); }
+});
 
 // ---------- Trabajos en segundo plano (con progreso) ----------
 // El navegador inicia el trabajo y luego pregunta cada medio segundo cómo va. Así funciona con lotes

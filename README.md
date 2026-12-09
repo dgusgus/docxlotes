@@ -92,6 +92,19 @@ En el mapeo, la variable se conecta por su nombre base (`monto`). Funcionan en W
 - **Vista previa:** elige el número de documento (o usa ◀ ▶) y se genera solo ese, siempre en PDF y con QR si está activo. Ignora la selección «Solo algunos».
 - **PDF único:** con salida PDF puedes pedir «Un solo PDF con todos» (`TODOS_LOS_DOCUMENTOS.pdf`, en orden) o «Los dos».
 
+## Revisar antes de generar
+
+El botón **🔍 Revisar antes de generar** (paso 3) recorre todos los documentos **sin generar nada** y lista por documento:
+campos vacíos, datos que no calzan con un formato (`[[monto | letras]]` con «abc»), nombres de archivo repetidos, QR demasiado largo
+y variables sin columna ni texto fijo. Tarda milisegundos; así descubres el problema antes de gastar minutos convirtiendo PDF.
+Si cambias algo en la configuración, la revisión se borra (ya no describiría lo que vas a generar). Lógica en `src/revision.js`.
+
+## Reintentar solo los que fallaron
+
+Al terminar un lote con errores, el panel muestra los números con error (`3, 7-9`) y dos botones:
+**Reintentar** (útil si fue un fallo pasajero de LibreOffice) y **Copiar números** (si el dato estaba mal: corrige tu hoja,
+súbela otra vez y pega los números en «Solo algunos»). El nuevo ZIP trae solo esos documentos.
+
 ## Pantalla de progreso y errores
 Al pulsar «Generar», el servidor trabaja en segundo plano y la pantalla muestra, con el estilo de la terminal del CLI:
 - Barra de progreso, tiempo transcurrido y tiempo restante estimado.

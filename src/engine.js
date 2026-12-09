@@ -34,15 +34,19 @@ export function tipoPlantilla(nombre) {
 
 // [[#filas]] abre un bucle, [[/filas]] lo cierra: no son variables, son listas.
 // `dentro` = variables que aparecen entre [[#lista]] y [[/lista]]; `fuera` = las que aparecen sueltas.
-function variablesDeTexto(texto, set, bucles, dentro, fuera) {
+function variablesDeTexto(texto, set, bucles, dentro, fuera, usos) {
   let profundidad = 0;
   for (const m of texto.matchAll(VAR_RE)) {
     const t = m[1].trim();
     if (t.startsWith("#")) { bucles.add(t.slice(1).trim()); profundidad++; }
     else if (t.startsWith("/")) profundidad = Math.max(0, profundidad - 1);
     else if (!t.startsWith("^")) {
-      const { nombre } = parsearExpresion(t); // [[monto | letras]] → variable «monto» (y avisa si el formato no existe)
+      const { nombre, formatos } = parsearExpresion(t); // [[monto | letras]] → variable «monto» (y avisa si el formato no existe)
       set.add(nombre);
+      if (formatos.length) { // para la revisión previa: qué formatos se le aplican a cada variable
+        if (!usos.has(nombre)) usos.set(nombre, new Map());
+        usos.get(nombre).set(formatos.join("|"), formatos);
+      }
       (profundidad > 0 ? dentro : fuera).add(nombre);
     }
   }
@@ -87,22 +91,24 @@ export async function variablesDePlantilla(buffer, tipo) {
   const bucles = new Set();
   const dentro = new Set();
   const fuera = new Set();
+  const usos = new Map(); // variable -> cadenas de formatos distintas
   if (tipo === "docx") {
     const doc = crearDocx(buffer); // valida que la plantilla esté bien formada
     const zip = doc.getZip();
     const partes = Object.keys(zip.files).filter((f) =>
       /^word\/(document|header\d*|footer\d*)\.xml$/.test(f));
-    for (const p of partes) variablesDeTexto(doc.getFullText(p), vars, bucles, dentro, fuera);
+    for (const p of partes) variablesDeTexto(doc.getFullText(p), vars, bucles, dentro, fuera, usos);
   } else {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buffer);
     wb.eachSheet((ws) => ws.eachRow((row) => row.eachCell((cell) => {
       const t = textoCelda(cell);
-      if (t) variablesDeTexto(t, vars, bucles, dentro, fuera);
+      if (t) variablesDeTexto(t, vars, bucles, dentro, fuera, usos);
     })));
   }
   // Solo cuentan como «de lista» las que nunca aparecen fuera de una lista
-  return { variables: [...vars], bucles: [...bucles], enBucle: [...dentro].filter((v) => !fuera.has(v)) };
+  return { variables: [...vars], bucles: [...bucles], enBucle: [...dentro].filter((v) => !fuera.has(v)),
+    formatos: Object.fromEntries([...usos].map(([v, m]) => [v, [...m.values()]])) };
 }
 
 function textoCelda(cell) {

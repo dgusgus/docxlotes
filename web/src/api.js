@@ -40,3 +40,9 @@ export const validarSeleccion = (payload) =>
   fetch("/api/seleccion", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
   }).then(leerJson);
+
+/** Revisa el lote sin generarlo: devuelve problemas por documento. */
+export const revisar = (payload) =>
+  fetch("/api/revisar", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  }).then(leerJson);
